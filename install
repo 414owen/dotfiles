@@ -96,6 +96,8 @@ link tmate.conf ~/.tmate.conf
 link foot.ini ~/.config/foot/foot.ini
 link scripts/wait-and-start-waybar.sh ~/.local/bin/wait-and-start-waybar.sh
 link scripts/change-brightness.pl ~/.local/bin/change-brightness.pl
+link scripts/gpg-wrapper.sh ~/.local/bin/gpg-wrapper.sh
+link scripts/pinentry-wrapper.sh ~/.local/bin/pinentry-wrapper.sh
 link ironbar/config.toml ~/.config/ironbar/config.toml
 link mako ~/.config/mako/config
 link gtkrc-2.0 ~/.gtkrc-2.0

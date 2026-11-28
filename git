@@ -50,3 +50,9 @@
 	insteadOf = git@github.com:
 [core]
 	excludesFile = ~/.gitignore
+[credential "https://github.com"]
+	helper = !/usr/bin/gh auth git-credential
+[credential "https://gist.github.com"]
+	helper = !/usr/bin/gh auth git-credential
+[gpg]
+	program = /home/owen/.local/bin/gpg-wrapper.sh
