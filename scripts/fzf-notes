@@ -1,0 +1,3 @@
+#!/bin/sh
+cd "$HOME/notes" || exit
+find . -name "*.md" | fzf --preview 'cat {}'

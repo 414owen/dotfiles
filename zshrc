@@ -245,6 +245,12 @@ fi
 
 export GPG_TTY=$(tty)
 
+# libadwaita apps (e.g. Epiphany) prefer the XDG desktop portal for the
+# color scheme. With no portal Settings backend (Void/runit + portal-wlr),
+# force a fallback to org.gnome.desktop.interface color-scheme, which sway
+# sets to 'prefer-dark'.
+export ADW_DISABLE_PORTAL=1
+
 # pnpm
 export PNPM_HOME="/home/owen/.local/share/pnpm"
 case ":$PATH:" in
