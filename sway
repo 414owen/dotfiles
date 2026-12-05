@@ -124,6 +124,8 @@ set $menu wofi --show drun
     bindsym $mod+Shift+$left move left
     bindsym $mod+Shift+$down move down
     bindsym $mod+Shift+$up move up
+    bindsym $mod+Shift+$right move right
+
     # Lock the screen.
     bindsym $mod+Mod1+l exec swaylock -f -c 000000
 
