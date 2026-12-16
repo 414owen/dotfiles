@@ -39,8 +39,12 @@ A take is dropped with a notice rather than transcribed when
 
 - it holds no speech, by the speech gate below
 - the transcript is empty
-- the transcript is only a bracketed annotation such as `[BLANK_AUDIO]`, which
-  is whisper reporting a sound, not dictating one
+
+whisper reports a sound it did not dictate with a bracketed annotation
+(`[silence]`, `[BLANK_AUDIO]`, `(music playing)`), and a take that runs quiet
+after speech gets one appended. Every `[...]` and `(...)` segment is removed
+before typing, and a transcript that held only annotations counts as empty. The
+cost is that dictated parentheses are dropped too.
 
 ## navigate
 
@@ -60,9 +64,10 @@ a tight cut started after the "des" of "desktop" and whisper heard only "top".
 A gap lasts at least the 0.5 s the detector requires, so 0.25 s on each side
 cannot reach the neighbouring utterance.
 
-A narrow floating `foot` window (app id `voice-overlay`) shows the session,
-refreshed every 0.2 s: the commands recognised so far in grey above, the
-scratch buffer in white below. Only the buffer takes edits, since `type` and
+A narrow floating `foot` window (app id `voice-overlay`) shows the session: the
+commands recognised so far in grey above, the scratch buffer in white below. It
+redraws only when those files change, and erases each line as it writes it,
+because a full clear every 0.2 s flickers. Only the buffer takes edits, since `type` and
 `untype` act on it, so a `type` utterance appears as white text and every other
 command as a grey `<transcript> -> <action>` line. A session of focus, move and
 workspace commands therefore leaves the white section empty while still

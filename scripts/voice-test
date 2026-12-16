@@ -402,6 +402,23 @@ rm -f "$tmp/count"
 expect "dictate: a loud take types its transcript" "left" \
     "$(dictate_take "$tmp/two.wav")"
 
+# whisper annotates a sound it did not dictate, and an annotation must not be
+# typed. It can land after the speech, where the take went quiet.
+printf 'left [silence]\nleft ( music playing ) right\n[silence]\n' \
+    >"$tmp/transcripts"
+printf '0' >"$tmp/count"
+expect "dictate: a trailing annotation is not typed" "left" \
+    "$(dictate_take "$tmp/two.wav")"
+printf '1' >"$tmp/count"
+expect "dictate: an annotation inside the take is not typed" "left right" \
+    "$(dictate_take "$tmp/two.wav")"
+printf '2' >"$tmp/count"
+: >"$tmp/notices"
+expect "dictate: an annotation alone types nothing" "" \
+    "$(dictate_take "$tmp/two.wav")"
+expect "dictate: an annotation alone says so" 1 \
+    "$(grep -c 'nothing recognised' "$tmp/notices")"
+
 # --- Notice expiry ---
 # A one-shot notice reports something that has already happened, so it expires
 # after two seconds (VOICE_NOTICE_MS moves that). The recording and listening

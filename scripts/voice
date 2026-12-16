@@ -115,18 +115,17 @@ dictate() {
         text=$(whisper-cli -m "$model" -nt -np -f "$audio" 2>/dev/null |
             tr '\n' ' ' |
             sed -e 's/  */ /g' -e 's/^ *//' -e 's/ *$//')
+        # whisper reports sounds it did not dictate with a bracketed annotation
+        # ("[silence]", "(music playing)"), which must not reach the focused
+        # window, wherever in the take it lands. What it annotates is not
+        # speech, so removing it is always right.
+        text=$(printf '%s\n' "$text" |
+            sed -e 's/\[[^]]*\]//g' -e 's/([^)]*)//g' |
+            sed -e 's/  */ /g' -e 's/^ *//' -e 's/ *$//')
         if [ -z "$text" ]; then
             notify "nothing recognised"
             exit 0
         fi
-        # A take holding only a bracketed annotation is whisper reporting a
-        # sound, not dictating one.
-        case $text in
-            '['*']' | '('*')')
-                notify "nothing recognised"
-                exit 0
-                ;;
-        esac
         printf '%s' "$text" | wtype -
         # text is in: clear the notice rather than leave it hanging
         if [ -n "$id" ]; then
@@ -194,11 +193,12 @@ navigate() {
     tail_ok=
 
     # --- Overlay: a narrow foot client showing the session ---
-    # foot runs a shell loop that clears its screen and prints two sections
-    # every 0.2 s: the commands heard, in grey, over the scratch buffer, in
-    # white. Only the buffer takes edits, since type and untype act on it. The
-    # loop stops once the session pid is gone, so a killed session takes its
-    # window with it. sway floats it without keyboard focus.
+    # foot runs a shell loop that prints two sections: the commands heard, in
+    # grey, over the scratch buffer, in white. Only the buffer takes edits,
+    # since type and untype act on it. The loop redraws only when the files
+    # change and erases each line as it goes, because a full clear five times a
+    # second flickers. It stops once the session pid is gone, so a killed
+    # session takes its window with it. sway floats it without keyboard focus.
     close_overlay() {
         [ -f "$overlay_pidfile" ] || return 0
         overlay_pid=$(cat "$overlay_pidfile" 2>/dev/null)
@@ -211,17 +211,27 @@ navigate() {
 
     start_overlay() {
         foot --app-id=voice-overlay -W 34x9 -- sh -c '
+            drawn=
             while kill -0 "$1" 2>/dev/null; do
-                printf "\033[H\033[2J"
-                if [ -s "$2" ]; then
-                    printf "\033[90m"
-                    cat "$2"
-                    printf "\033[0m"
-                fi
-                if [ -s "$3" ]; then
-                    printf "\033[97m"
-                    cat "$3"
-                    printf "\033[0m"
+                now=$(cat "$2" "$3" 2>/dev/null | cksum)
+                if [ "$now" != "$drawn" ]; then
+                    drawn=$now
+                    printf "\033[H"
+                    if [ -s "$2" ]; then
+                        printf "\033[90m"
+                        while IFS= read -r line; do
+                            printf "%s\033[K\n" "$line"
+                        done <"$2"
+                        printf "\033[0m"
+                    fi
+                    if [ -s "$3" ]; then
+                        printf "\033[97m"
+                        while IFS= read -r line; do
+                            printf "%s\033[K\n" "$line"
+                        done <"$3"
+                        printf "\033[0m"
+                    fi
+                    printf "\033[J"
                 fi
                 sleep 0.2
             done' overlay "$$" "$heard" "$buffer" &
