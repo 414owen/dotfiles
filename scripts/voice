@@ -361,7 +361,11 @@ navigate() {
         # The silencedetect ffmpeg runs for the whole session, so it is not
         # wrapped in timeout; the per-utterance cut above is, so a stuck
         # decode costs one utterance instead of wedging the loop.
-        pw-record --rate 16000 --channels 1 --format s16 - |
+        # pw-record names a container by the output target: a file extension
+        # picks one, but stdout defaults to a big-endian AU header, so ask for
+        # raw. Read as raw s16le, an AU stream is byte-swapped noise that never
+        # falls silent, so silencedetect finds no utterance at all.
+        pw-record -a --rate 16000 --channels 1 --format s16 - |
             tee "$raw" |
             ffmpeg -nostats -loglevel info -f s16le -ar 16000 -ac 1 -i - \
                 -af "$silence" -f null - 2>"$log" &

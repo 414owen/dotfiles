@@ -126,6 +126,19 @@ word inside a long take still passes.
 
 The last two are for tests and for replaying a recording.
 
+## Troubleshooting
+
+Nothing happens when the microphone stream never falls silent: with no gap
+below the threshold for `0.5s`, no utterance is ever cut and nothing reaches
+the parser. Check that the default source is the one you speak into
+(`wpctl status`, `wpctl set-default <id>`), and watch the scratch buffer in the
+overlay for text as you speak.
+
+`VOICE_DRY_RUN=1 voice navigate` from a terminal prints each action instead of
+running it (`navigate` writes those lines to stdout, so sway's `exec` discards
+them), and `VOICE_AUDIO_FILE=<wav>` replays a recording through the same path
+without a microphone.
+
 ## State
 
 Both front ends keep state under `${XDG_RUNTIME_DIR:-/tmp}`.
