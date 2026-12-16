@@ -235,7 +235,8 @@ export PATH="$shims:$PATH" SHIM_CALLS="$tmp/calls" SHIM_COUNT="$tmp/count" \
 session() {
     dry=$1
     VOICE_DRY_RUN=$dry VOICE_AUDIO_FILE="$2" XDG_RUNTIME_DIR="$tmp" \
-        DICTATE_MODEL="$tmp/model" timeout 30 "$voice" navigate
+        VOICE_LOG="$tmp/navigate.log" DICTATE_MODEL="$tmp/model" \
+        timeout 30 "$voice" navigate
 }
 
 printf 'left\ndesktop three\n' >"$tmp/transcripts"
