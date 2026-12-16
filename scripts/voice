@@ -14,6 +14,28 @@ usage="usage: voice <dictate|navigate>"
 self=$(readlink -f "$0" 2>/dev/null) || self=$0
 scripts_dir=$(dirname "$self")
 
+# --- Speech gate ---
+# whisper-cli has no silence detector and invents text out of it (" you",
+# "(machinery whirring)"), so measure a take before spending the model on it:
+# at least 0.25 s of samples, and a peak loud enough to be a voice. Peak and
+# not mean, so one word inside a long take still passes. VOICE_MIN_DB moves
+# the gate for a quiet or noisy microphone.
+speech_peak() {
+    timeout 10 ffmpeg -hide_banner -nostats -i "$1" -af volumedetect \
+        -f null - 2>&1 |
+        sed -n 's/.*max_volume: \(-\{0,1\}[0-9.]*\) dB.*/\1/p'
+}
+has_speech() {
+    [ -f "$1" ] || return 1
+    size=$(stat -c %s "$1") || return 1
+    # s16 mono 16 kHz: 32000 bytes per second plus 44 bytes of WAV header
+    [ "$((size - 44))" -ge 8000 ] || return 1
+    peak=$(speech_peak "$1")
+    [ -n "$peak" ] || return 0
+    awk -v peak="$peak" -v min_db="${VOICE_MIN_DB:--40}" \
+        'BEGIN { exit !(peak > min_db) }'
+}
+
 # --- Dictate: record, transcribe, insert ---
 # Record with pw-record, transcribe with whisper.cpp, type the result into the
 # focused window with wtype. Press the binding once to record, press it again to
@@ -66,6 +88,10 @@ dictate() {
         fi
 
         notify "transcribing"
+        if ! has_speech "$audio"; then
+            notify "no speech detected"
+            exit 0
+        fi
         text=$(whisper-cli -m "$model" -nt -np -f "$audio" 2>/dev/null |
             tr '\n' ' ' |
             sed -e 's/  */ /g' -e 's/^ *//' -e 's/ *$//')
@@ -73,6 +99,14 @@ dictate() {
             notify "nothing recognised"
             exit 0
         fi
+        # A take holding only a bracketed annotation is whisper reporting a
+        # sound, not dictating one.
+        case $text in
+            '['*']' | '('*')')
+                notify "nothing recognised"
+                exit 0
+                ;;
+        esac
         printf '%s' "$text" | wtype -
         # text is in: clear the notice rather than leave it hanging
         if [ -n "$id" ]; then
@@ -261,6 +295,8 @@ navigate() {
         timeout 10 ffmpeg -y -nostats -loglevel error \
             -f s16le -ar 16000 -ac 1 -i "$raw" \
             -ss "$1" -t "$2" -f wav "$utterance" </dev/null || return 0
+        # A cut of pure noise would otherwise become invented words.
+        has_speech "$utterance" || return 0
         timeout 60 whisper-cli -m "$model" -nt -np -f "$utterance" \
             2>/dev/null </dev/null | "$parser" navigate >"$actions"
         while read -r action; do

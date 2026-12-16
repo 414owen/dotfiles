@@ -345,6 +345,39 @@ expect "overlay: the next start closes its own overlay" gone \
 expect "overlay: a killed session leaves no state behind" "" \
     "$(ls "$tmp/voice-navigate" 2>/dev/null)"
 
+# --- dictate: no text from an empty take ---
+# whisper-cli invents words out of silence (" you", "(machinery whirring)"), so
+# a take with no speech must type nothing. The stop half of dictate is driven
+# directly: seed the state dir with the take and a pid that has already exited.
+dictate_take() {
+    mkdir -p "$tmp/dictate"
+    cp "$1" "$tmp/dictate/audio.wav"
+    true &
+    dead=$!
+    wait "$dead"
+    printf '%s' "$dead" >"$tmp/dictate/pid"
+    : >"$tmp/wtype-in"
+    XDG_RUNTIME_DIR="$tmp" DICTATE_MODEL="$tmp/model" \
+        timeout 30 "$voice" dictate >/dev/null 2>&1
+    cat "$tmp/wtype-in"
+}
+
+timeout 20 ffmpeg -y -loglevel error -f lavfi \
+    -i anullsrc=r=16000:cl=mono -t 2 -c:a pcm_s16le "$tmp/empty.wav"
+printf ' you\n' >"$tmp/transcripts"
+rm -f "$tmp/count"
+: >"$tmp/notices"
+expect "dictate: a silent take types nothing" "" \
+    "$(dictate_take "$tmp/empty.wav")"
+expect "dictate: a silent take says so" 1 \
+    "$(grep -c 'no speech detected' "$tmp/notices")"
+
+# A loud take passes the gate, so its transcript is typed.
+printf 'left\n' >"$tmp/transcripts"
+rm -f "$tmp/count"
+expect "dictate: a loud take types its transcript" "left" \
+    "$(dictate_take "$tmp/two.wav")"
+
 # --- Report ---
 if [ "$failed" -gt 0 ]; then
     printf '%s of %s cases failed\n' "$failed" "$total" >&2
