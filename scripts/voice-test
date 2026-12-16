@@ -172,11 +172,16 @@ printf 'swaymsg %s\n' "$*" >>"$SHIM_CALLS"
 SHIM
 cat >"$shims/wtype" <<'SHIM'
 #!/bin/sh
-printf 'wtype %s\n' "$(cat)" >>"$SHIM_CALLS"
+# Keep the exact stdin so a test can compare what would be typed.
+cat >"$SHIM_WTYPE"
 SHIM
 cat >"$shims/notify-send" <<'SHIM'
 #!/bin/sh
-echo 1
+printf '%s\n' "$*" >>"$SHIM_NOTICES"
+# Only --print-id prints an id; a plain notice prints nothing.
+case " $* " in
+    *" --print-id "*) echo 1 ;;
+esac
 SHIM
 cat >"$shims/makoctl" <<'SHIM'
 #!/bin/sh
@@ -194,9 +199,12 @@ SHIM
 chmod +x "$shims"/*
 
 export PATH="$shims:$PATH" SHIM_CALLS="$tmp/calls" SHIM_COUNT="$tmp/count" \
-    SHIM_TRANSCRIPTS="$tmp/transcripts"
+    SHIM_TRANSCRIPTS="$tmp/transcripts" SHIM_WTYPE="$tmp/wtype-in" \
+    SHIM_NOTICES="$tmp/notices"
 : >"$tmp/transcripts"
 : >"$tmp/calls"
+: >"$tmp/wtype-in"
+: >"$tmp/notices"
 : >"$tmp/model"
 
 # session <dry-run> <wav>: one file-backed session, dry run when 1
@@ -217,6 +225,32 @@ expect "navigate prints nothing when it runs actions" "" \
     "$(session "" "$tmp/two.wav")"
 expect "navigate runs the actions" "swaymsg focus left
 swaymsg workspace number 3" "$(cat "$tmp/calls")"
+
+# --- The scratch buffer ---
+# Five utterances: edit an empty buffer, type two lines, drop the last word,
+# then commit the buffer. The session must notice the empty edit, leave no
+# notice for the rest, feed exactly the two shortened lines to wtype, and
+# remove the buffer on exit.
+fixture "$tmp/buffer.wav" 7.0 \
+    "between(t,0.5,1.5)+between(t,2,3)+between(t,3.5,4.5)+between(t,5,6)"
+printf 'untype\ntype hello world\ntype second line\nuntype word\nend recording\n' \
+    >"$tmp/transcripts"
+rm -f "$tmp/count"
+: >"$tmp/calls"
+: >"$tmp/wtype-in"
+: >"$tmp/notices"
+buffer_out=$(session "" "$tmp/buffer.wav")
+status=$?
+expect "buffer: session exits cleanly" 0 "$status"
+expect "buffer: session prints nothing" "" "$buffer_out"
+expect "buffer: wtype receives the committed text" "hello world
+second
+x" \
+    "$(cat "$tmp/wtype-in"; echo x)"
+expect "buffer: empty edit shows a notice and no other" 1 \
+    "$(grep -c 'buffer is empty' "$tmp/notices")"
+expect "buffer: buffer is empty afterwards" "" \
+    "$(cat "$tmp/voice-navigate/buffer" 2>/dev/null)"
 
 # --- Session start and stop ---
 # A pid file naming a dead process is stale, so a new session starts over it.

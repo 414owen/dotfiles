@@ -124,6 +124,7 @@ navigate() {
     cuts="$state/cuts"
     actions="$state/actions"
     utterance="$state/utterance.wav"
+    buffer="$state/buffer"
     model="${DICTATE_MODEL:-$HOME/.local/share/whisper.cpp/ggml-base.en.bin}"
     silence="silencedetect=noise=-30dB:d=0.5"
     audio_file=${VOICE_AUDIO_FILE:-}
@@ -139,7 +140,7 @@ navigate() {
     # exit on SIGPIPE.
     cleanup() {
         rm -f "$pidfile" "$notify_file" "$cuts" "$actions" "$raw" "$log" \
-            "$utterance"
+            "$utterance" "$buffer" "$buffer.tmp"
         if [ -n "$consumer" ]; then
             kill "$consumer" 2>/dev/null
             while kill -0 "$consumer" 2>/dev/null; do sleep 0.05; done
@@ -161,7 +162,9 @@ navigate() {
 
     # --- Start ---
     mkdir -p "$state" || exit 1
-    rm -f "$raw" "$log" "$cuts" "$actions" "$notify_file"
+    rm -f "$raw" "$log" "$cuts" "$actions" "$notify_file" "$buffer" \
+        "$buffer.tmp"
+    : >"$buffer"
     if [ ! -f "$model" ]; then
         notify-send --app-name voice --urgency=critical "Voice navigation" \
             "missing model $model" 2>/dev/null
@@ -174,7 +177,15 @@ navigate() {
         "listening, press again to stop" 2>/dev/null)
     [ -n "$id" ] && printf '%s' "$id" >"$notify_file"
 
+    # Editing an empty buffer is a no-op with a notice, not an error.
+    empty_buffer() {
+        notify-send --app-name voice "Voice navigation" "buffer is empty" \
+            2>/dev/null
+    }
+
     # --- Actions: one line from voice-parse ---
+    # Recognised text accumulates in $buffer. Each edit writes a temp file next
+    # to it and renames, so the buffer is never half written.
     run_action() {
         verb=$1
         shift
@@ -186,10 +197,27 @@ navigate() {
             focus) swaymsg "focus $*" ;;
             move) swaymsg "move $*" ;;
             workspace) swaymsg "workspace number $*" ;;
-            type) printf '%s' "$*" | wtype - ;;
-            end) cleanup; exit 0 ;;
-            # Item 4 lands here: these edit the scratch buffer instead.
-            untype-line | untype-word) ;;
+            type) printf '%s\n' "$*" >>"$buffer" ;;
+            untype-line)
+                [ -s "$buffer" ] || { empty_buffer; return 0; }
+                sed '$d' "$buffer" >"$buffer.tmp"
+                mv "$buffer.tmp" "$buffer"
+                ;;
+            untype-word)
+                [ -s "$buffer" ] || { empty_buffer; return 0; }
+                # Rewrite the last line without its last word, newline kept.
+                sed '$s/[[:space:]]*[^[:space:]]*$//' "$buffer" >"$buffer.tmp"
+                mv "$buffer.tmp" "$buffer"
+                ;;
+            end)
+                if [ -s "$buffer" ]; then
+                    wtype - <"$buffer"
+                else
+                    empty_buffer
+                fi
+                cleanup
+                exit 0
+                ;;
         esac
     }
 
