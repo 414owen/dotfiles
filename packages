@@ -11,6 +11,7 @@ eza
 firefox
 fzf
 git
+libnotify
 sway-contrib
 mako
 moreutils
@@ -27,8 +28,10 @@ unzip
 waybar
 ttf-nerd-fonts-symbols
 wget
+whisper-cpp
 wl-clipboard
 wofi
+wtype
 yt-dlp
 zoxide
 zsh

@@ -1,0 +1,91 @@
+#!/bin/sh
+# Toggle voice dictation: record with pw-record, transcribe with whisper.cpp,
+# type the result into the focused window with wtype. Press the binding once to
+# record, press it again to stop and insert the text.
+#
+# Everything runs locally: pw-record captures the default source, whisper.cpp
+# runs the model on the CPU, wtype types. No network at runtime; arch.sh only
+# downloads the model once.
+#
+# Needs: whisper-cpp, wtype, libnotify, pipewire. Model defaults to
+# ~/.local/share/whisper.cpp/ggml-base.en.bin; set DICTATE_MODEL to
+# ggml-small.en.bin for better names and jargon, ~3x slower.
+#
+# The text goes to whatever surface has keyboard focus, so start dictation from
+# the field you want the text in.
+
+dir="${XDG_RUNTIME_DIR:-/tmp}/dictate"
+audio="$dir/audio.wav"
+pidfile="$dir/pid"
+notify_file="$dir/notify-id"
+model="${DICTATE_MODEL:-$HOME/.local/share/whisper.cpp/ggml-base.en.bin}"
+
+mkdir -p "$dir" || exit 1
+
+id=""
+# Replace the notice in place when we have its id, so the stop keypress morphs
+# the recording notification instead of stacking a second one.
+notify() {
+    body=$1
+    shift
+    if [ -n "$id" ]; then
+        set -- "--replace-id=$id" "$@"
+    fi
+    notify-send --app-name dictate "$@" "Dictation" "$body" 2>/dev/null
+}
+
+# --- Stop recording, transcribe, insert ---
+if [ -f "$pidfile" ]; then
+    recpid=$(cat "$pidfile")
+    rm -f "$pidfile"
+    id=$(cat "$notify_file" 2>/dev/null)
+    rm -f "$notify_file"
+    # pw-record rewrites the WAV header once it gets SIGTERM, so wait for exit
+    kill "$recpid" 2>/dev/null
+    while kill -0 "$recpid" 2>/dev/null; do sleep 0.05; done
+
+    if [ ! -f "$model" ]; then
+        notify "missing model $model" --urgency=critical
+        exit 1
+    fi
+    if ! command -v wtype >/dev/null 2>&1; then
+        notify "missing wtype" --urgency=critical
+        exit 1
+    fi
+
+    notify "transcribing"
+    text=$(whisper-cli -m "$model" -nt -np -f "$audio" 2>/dev/null |
+        tr '\n' ' ' |
+        sed -e 's/  */ /g' -e 's/^ *//' -e 's/ *$//')
+    if [ -z "$text" ]; then
+        notify "nothing recognised"
+        exit 0
+    fi
+    printf '%s' "$text" | wtype -
+    # text is in: clear the notice rather than leave it hanging
+    if [ -n "$id" ]; then
+        makoctl dismiss -n "$id" -h 2>/dev/null
+    fi
+    exit 0
+fi
+
+# --- Start recording ---
+if [ ! -f "$model" ]; then
+    notify "missing model $model" --urgency=critical
+    exit 1
+fi
+
+id=$(notify-send --print-id --app-name dictate "Dictation" \
+    "recording, press again to insert" 2>/dev/null)
+if [ -n "$id" ]; then
+    printf '%s' "$id" >"$notify_file"
+fi
+
+pw-record --rate 16000 --channels 1 --format s16 "$audio" &
+echo $! >"$pidfile"
+sleep 0.2
+if ! kill -0 "$(cat "$pidfile")" 2>/dev/null; then
+    rm -f "$pidfile" "$notify_file"
+    notify "recording failed, check the default microphone" --urgency=critical
+    exit 1
+fi
