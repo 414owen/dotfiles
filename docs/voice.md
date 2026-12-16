@@ -72,6 +72,11 @@ A command must match the whole utterance and hold at most four words, so `left
 the room` is not a command and `move it down` is ignored. Anything unmatched
 writes no action and is silently ignored.
 
+whisper sometimes splits a keyword across two words, and no keyword matches a
+fragment, so an utterance opening with `desk top` or `un type` is joined before
+matching: `desk top two` switches to workspace 2. The join is anchored at the
+start, so `type desk top` still types `desk top`.
+
 ### Commands
 
 | Utterance            | Effect                                                |

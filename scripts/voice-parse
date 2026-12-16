@@ -48,6 +48,13 @@ words=$(printf '%s\n' "$transcript" |
     sed -e 's/  */ /g' -e 's/^ *//' -e 's/ *$//')
 [ -n "$words" ] || exit 0
 
+# whisper splits some keywords across two words ("desk top"), and no keyword
+# matches a fragment, so join the parts. A keyword always opens the utterance,
+# so the join is anchored at the start.
+words=$(printf '%s\n' "$words" |
+    sed -e 's/^desk top /desktop /' -e 's/^desk top$/desktop/' \
+        -e 's/^un type /untype /' -e 's/^un type$/untype/')
+
 set -- $words
 [ $# -le "$max_words" ] || exit 0
 

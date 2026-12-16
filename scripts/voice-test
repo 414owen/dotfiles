@@ -68,12 +68,19 @@ navigate|desktop one|workspace 1
 navigate|desktop 11|
 navigate|desktop 0|
 navigate|workspace 3|
+# whisper splits the keyword, and the join is anchored at the start
+navigate|desk top|workspace 2
+navigate|desk top two|workspace 2
+navigate|Desk top 3.|workspace 3
+navigate|desk top ten|workspace 10
+navigate|desk top 11|
 # --- navigate: type ---
 navigate|type hello world|type hello world
 navigate|Type: hello.|type hello
 navigate|type one two three|type 1 2 3
 navigate|type|
 navigate|type hello there my friend and more|
+navigate|type desk top|type desk top|
 # --- navigate: untype ---
 navigate|untype|untype-line
 navigate|untype line|untype-line
@@ -81,6 +88,9 @@ navigate|untype word|untype-word
 navigate|Untype word.|untype-word
 navigate|untype words|
 navigate|untype the line|
+navigate|un type|untype-line
+navigate|un type word|untype-word
+navigate|Un type line.|untype-line
 # --- navigate: end ---
 navigate|end recording|end
 navigate|End recording.|end
