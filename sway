@@ -65,7 +65,7 @@ set $menu wofi --show drun
     bindsym XF86AudioPrev exec playerctl previous
 
     # Voice dictation: toggle recording, whisper.cpp types the result
-    bindsym $mod+grave exec dictate
+    bindsym $mod+grave exec voice dictate
 
     # Kill focused window
     bindsym $mod+q kill
