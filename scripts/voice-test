@@ -404,7 +404,7 @@ expect "dictate: a loud take types its transcript" "left" \
 
 # whisper annotates a sound it did not dictate, and an annotation must not be
 # typed. It can land after the speech, where the take went quiet.
-printf 'left [silence]\nleft ( music playing ) right\n[silence]\n' \
+printf 'left [silence]\nleft (music playing) right\n[silence]\nleft (optional) right\nleft (beeping) right\n' \
     >"$tmp/transcripts"
 printf '0' >"$tmp/count"
 expect "dictate: a trailing annotation is not typed" "left" \
@@ -418,6 +418,12 @@ expect "dictate: an annotation alone types nothing" "" \
     "$(dictate_take "$tmp/two.wav")"
 expect "dictate: an annotation alone says so" 1 \
     "$(grep -c 'nothing recognised' "$tmp/notices")"
+printf '3' >"$tmp/count"
+expect "dictate: a bracket that is not an annotation is typed" \
+    "left (optional) right" "$(dictate_take "$tmp/two.wav")"
+printf '4' >"$tmp/count"
+expect "dictate: every annotation the grammar lists is removed" "left right" \
+    "$(dictate_take "$tmp/two.wav")"
 
 # --- Notice expiry ---
 # A one-shot notice reports something that has already happened, so it expires

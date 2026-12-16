@@ -14,7 +14,7 @@
 
 root ::= sp phrase sp punct* sp | sp silent sp
 
-silent ::= "[BLANK_AUDIO]" | "[SILENCE]" | "(silence)" | "( silence )" | "(beeping)" | "(static)" | "(machinery whirring)" | "(music playing)" | "[MUSIC PLAYING]" | "(laughter)" | "(applause)"
+silent ::= "[BLANK_AUDIO]" | "[SILENCE]" | "[silence]" | "(silence)" | "( silence )" | "(beeping)" | "(static)" | "(machinery whirring)" | "(music playing)" | "[MUSIC PLAYING]" | "(laughter)" | "(applause)"
 
 sp ::= " "?
 

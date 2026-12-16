@@ -42,9 +42,11 @@ A take is dropped with a notice rather than transcribed when
 
 whisper reports a sound it did not dictate with a bracketed annotation
 (`[silence]`, `[BLANK_AUDIO]`, `(music playing)`), and a take that runs quiet
-after speech gets one appended. Every `[...]` and `(...)` segment is removed
-before typing, and a transcript that held only annotations counts as empty. The
-cost is that dictated parentheses are dropped too.
+after speech gets one appended. The list of them is the `silent` rule of
+`scripts/voice.gbnf`, which dictate reads, and only those exact strings are
+removed, matched regardless of case. A dictated `(optional)` is typed, a
+`[silence]` is not, and a transcript that held only annotations counts as
+empty. Adding a form whisper emits means adding it to that rule.
 
 ## navigate
 

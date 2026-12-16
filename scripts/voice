@@ -13,6 +13,36 @@ usage="usage: voice <dictate|navigate>"
 # voice is symlinked into ~/.local/bin, so resolve it to reach its helpers.
 self=$(readlink -f "$0" 2>/dev/null) || self=$0
 scripts_dir=$(dirname "$self")
+grammar="$scripts_dir/voice.gbnf"
+
+# --- Annotations ---
+# whisper reports a sound it did not dictate with a bracketed annotation
+# ("[silence]", "(music playing)"). The grammar's silent rule lists the ones it
+# emits, so parse that list instead of keeping a second copy. Only those exact
+# strings go, matched regardless of case, so dictated parentheses survive.
+strip_annotations() {
+    [ -f "$grammar" ] || {
+        cat
+        return 0
+    }
+    anns=$(sed -n 's/^silent ::= //p' "$grammar" |
+        tr '|' '\n' | tr -d '"' |
+        sed -e 's/^ *//' -e 's/ *$//')
+    awk -v list="$(printf '%s' "$anns" | tr '\n' '\001')" '
+        BEGIN { n = split(list, ann, "\001") }
+        {
+            line = $0
+            lower = tolower(line)
+            for (i = 1; i <= n; i++) {
+                needle = tolower(ann[i])
+                while ((p = index(lower, needle)) > 0) {
+                    line = substr(line, 1, p - 1) substr(line, p + length(needle))
+                    lower = tolower(line)
+                }
+            }
+            print line
+        }'
+}
 
 # --- Speech gate ---
 # whisper-cli has no silence detector and invents text out of it (" you",
@@ -115,12 +145,9 @@ dictate() {
         text=$(whisper-cli -m "$model" -nt -np -f "$audio" 2>/dev/null |
             tr '\n' ' ' |
             sed -e 's/  */ /g' -e 's/^ *//' -e 's/ *$//')
-        # whisper reports sounds it did not dictate with a bracketed annotation
-        # ("[silence]", "(music playing)"), which must not reach the focused
-        # window, wherever in the take it lands. What it annotates is not
-        # speech, so removing it is always right.
-        text=$(printf '%s\n' "$text" |
-            sed -e 's/\[[^]]*\]//g' -e 's/([^)]*)//g' |
+        # An annotation can land after the speech, where the take went quiet:
+        # remove the ones the grammar lists, and keep everything else.
+        text=$(printf '%s\n' "$text" | strip_annotations |
             sed -e 's/  */ /g' -e 's/^ *//' -e 's/ *$//')
         if [ -z "$text" ]; then
             notify "nothing recognised"
@@ -182,7 +209,6 @@ navigate() {
     heard="$state/heard"
     overlay_pidfile="$state/overlay"
     model="${DICTATE_MODEL:-$HOME/.local/share/whisper.cpp/ggml-base.en.bin}"
-    grammar="$scripts_dir/voice.gbnf"
     silence="silencedetect=noise=-30dB:d=0.5"
     audio_file=${VOICE_AUDIO_FILE:-}
     parser="$scripts_dir/voice-parse"
