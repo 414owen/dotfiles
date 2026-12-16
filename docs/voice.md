@@ -95,13 +95,20 @@ space. Terminals carry the space that whisper's BPE tokens include, and the
 first letter may be capitalised.
 
 whisper's GBNF parser is a port of llama.cpp's, and older: one rule per line, no
-`{m,n}` repetition. Two consequences of how it hooks into sampling:
+`{m,n}` repetition. How it hooks into sampling has two consequences:
 
 - end-of-text is never suppressed, so a cut can stop mid-rule and decode to a
   fragment such as `M`. `voice-parse` ignores it.
-- a grammar of commands has no way to say "nothing was said", so a noise cut is
-  pushed into the nearest allowed phrase. The speech gate and the 0.25 s
-  minimum cut length still carry that load.
+- a grammar of commands alone leaves non-speech no path, so a noise cut is
+  pushed into the nearest allowed phrase. The `silent` rule gives it one: the
+  annotations whisper emits for non-speech (`[BLANK_AUDIO]`, `(silence)`,
+  `(beeping)` and the like), which `voice-parse` drops. The trade is that a
+  blank can also win over marginal speech, which is why the speech gate still
+  matters.
+
+A noisy cut measured both ways: a click decoded to `M` as a fragment without the
+`silent` rule and to `[BLANK_AUDIO]` with it, while both real commands in the
+same recordings decoded unchanged (`left.`, `desktop 2.`).
 
 ### Commands
 

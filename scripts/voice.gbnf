@@ -7,8 +7,14 @@
 # start of an utterance.
 #
 # whisper's GBNF parser takes one rule per line and has no {m,n} repetition.
+#
+# `root` is not optional: end-of-text is never penalised, so an empty result
+# was always reachable. What non-speech needs is somewhere to go, so the
+# grammar offers the annotations whisper emits for it, which voice-parse drops.
 
-root ::= sp phrase sp punct* sp
+root ::= sp phrase sp punct* sp | sp silent sp
+
+silent ::= "[BLANK_AUDIO]" | "[SILENCE]" | "(silence)" | "( silence )" | "(beeping)" | "(static)" | "(machinery whirring)" | "(music playing)" | "[MUSIC PLAYING]" | "(laughter)" | "(applause)"
 
 sp ::= " "?
 
