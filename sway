@@ -81,10 +81,14 @@ set $menu wofi --show drun
     # Start your launcher
     bindsym $mod+Space exec $menu
 
-    # Notifications (mako): focus the window that sent the last one, or invoke
-    # its default action while it is still on screen.
+    # Notifications (mako): $mod+n focuses the window that sent the last one,
+    # $mod+Shift+n invokes its default action while it is still on screen,
+    # $mod+ctrl+n dismisses every notification, $mod+ctrl+Shift+n restores the
+    # batch that was just dismissed.
     bindsym $mod+n [con_mark="last-notify"] focus
     bindsym $mod+Shift+n exec makoctl invoke
+    bindsym $mod+ctrl+n exec makoctl dismiss --all
+    bindsym $mod+ctrl+Shift+n exec makoctl restore
 
     # Drag floating windows by holding down $mod and left mouse button.
     # Resize them with right mouse button + $mod.
