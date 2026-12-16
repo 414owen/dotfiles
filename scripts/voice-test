@@ -297,8 +297,10 @@ sed -n "${calls}p" "$SHIM_TRANSCRIPTS"
 SHIM
 cat >"$shims/pw-record" <<'SHIM'
 #!/bin/sh
-# Never open a microphone: stay up so the recording notice keeps reporting a
-# take in progress.
+# Never open a microphone: replay a raw take when a test asks for a live
+# stream, then stay up so the recording notice keeps reporting a take in
+# progress.
+[ -f "$SHIM_PCM" ] && cat "$SHIM_PCM"
 exec sleep 30
 SHIM
 chmod +x "$shims"/*
@@ -372,6 +374,34 @@ expect "buffer: empty edit shows a notice and no other" 1 \
     "$(grep -c 'buffer is empty' "$tmp/notices")"
 expect "buffer: buffer is empty afterwards" "" \
     "$(cat "$tmp/voice-navigate/buffer" 2>/dev/null)"
+
+# --- The second press writes the buffer ---
+# A press stops a running session, and the text heard so far must reach the
+# focused window instead of dying with the state directory. pw-record replays a
+# take and then stalls, the way a microphone nobody has stopped talking into
+# yet does.
+timeout 20 ffmpeg -y -loglevel error -i "$tmp/two.wav" -f s16le -ar 16000 \
+    -ac 1 "$tmp/mic.pcm"
+printf 'type hello world\n' >"$tmp/transcripts"
+rm -f "$tmp/count"
+: >"$tmp/wtype-in"
+SHIM_PCM="$tmp/mic.pcm" XDG_RUNTIME_DIR="$tmp" VOICE_LOG="$tmp/navigate.log" \
+    DICTATE_MODEL="$tmp/model" "$voice" navigate >/dev/null 2>&1 &
+live=$!
+waited=0
+while [ ! -s "$tmp/voice-navigate/buffer" ] && [ "$waited" -lt 100 ]; do
+    sleep 0.1
+    waited=$((1 + waited))
+done
+expect "second press: the take reaches the buffer" "hello world" \
+    "$(cat "$tmp/voice-navigate/buffer" 2>/dev/null)"
+XDG_RUNTIME_DIR="$tmp" VOICE_LOG="$tmp/navigate.log" \
+    DICTATE_MODEL="$tmp/model" timeout 30 "$voice" navigate >/dev/null 2>&1
+wait "$live" 2>/dev/null
+expect "second press: it types the buffer instead of dropping it" \
+    "hello world" "$(cat "$tmp/wtype-in")"
+expect "second press: the session leaves no state behind" "" \
+    "$(ls "$tmp/voice-navigate" 2>/dev/null)"
 
 # --- Transcription mode inside a session ---
 # The mode is session state, shown dim at the top of the overlay. In

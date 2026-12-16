@@ -302,10 +302,23 @@ navigate() {
         done
     }
 
+    # --- Commit the buffer ---
+    # The buffer is typed into the focused window from cleanup, so every way a
+    # session ends writes it: the end command, the second press on the binding
+    # that stops the session, and a microphone stream that dies. Typing it in
+    # the end action instead dropped it on the second press, which is how
+    # "type hello world" appeared in the overlay and never reached the window.
+    type_buffer() {
+        [ -s "$buffer" ] || return 0
+        [ "${VOICE_DRY_RUN:-}" = 1 ] && return 0
+        wtype - <"$buffer"
+    }
+
     # --- Cleanup: the one place a session ends ---
     # Killing the silencedetect ffmpeg closes the pipe, so pw-record and tee
     # exit on SIGPIPE.
     cleanup() {
+        type_buffer
         close_overlay
         vlog "end"
         rm -f "$pidfile" "$notify_file" "$cuts" "$actions" "$raw" "$log" \
@@ -402,11 +415,7 @@ navigate() {
                 mv "$buffer.tmp" "$buffer"
                 ;;
             end)
-                if [ -s "$buffer" ]; then
-                    wtype - <"$buffer"
-                else
-                    empty_buffer
-                fi
+                [ -s "$buffer" ] || empty_buffer
                 cleanup
                 exit 0
                 ;;

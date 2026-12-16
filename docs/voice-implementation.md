@@ -99,8 +99,11 @@ commands therefore leaves the white section empty while still changing the
 screen. `sway` floats the window without keyboard focus.
 
 Recognised text accumulates in a buffer for the whole session. It is typed into
-the focused window only on `end recording`, so the target window can change
-while the session runs.
+the focused window from `cleanup`, the one place a session ends, so the target
+window can change while the session runs and still receives the text. Every way
+a session ends writes it: the `end` action, the second press on the binding
+that signals the session, and a microphone stream that dies. Typing it in the
+`end` action alone dropped it on the second press.
 
 ### Modes
 A session is in one of two modes, written to the state file `mode` and shown
@@ -199,7 +202,7 @@ same recordings decoded unchanged (`left.`, `desktop 2.`).
 | `untype`             | delete the buffer's last line                         |
 | `untype line`        | delete the buffer's last line                         |
 | `untype word`        | delete the buffer's last word                         |
-| `end recording`      | type the buffer with `wtype`, then end the session    |
+| `end recording`      | end the session, which types the buffer with `wtype`    |
 
 `workspace` is the word sway itself uses, and `go to` is how the wish is
 usually phrased, so both are folded into `desktop` before matching. Bare

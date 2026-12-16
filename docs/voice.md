@@ -6,7 +6,7 @@ machine and nothing leaves it.
 | Keys | What it does |
 | --- | --- |
 | `Super+grave` | dictation: press, speak, press again, the words appear at the cursor |
-| `Super+Alt+grave` | voice commands: press to start listening, press again to stop |
+| `Super+Alt+grave` | voice commands: press to start listening, press again to stop and write the buffer |
 
 Speak, then pause. Each pause ends one command.
 
@@ -21,8 +21,8 @@ typed.
 ## Voice commands
 
 Press `Super+Alt+grave` and speak commands in any order, pausing between them.
-Each command works straight away. Press the binding again to stop listening.
-Text you dictate into the buffer is written out only when you end the session.
+Each command works straight away. Press the binding again to stop listening,
+and the text in the buffer is written out then, exactly as `end recording` does.
 
 A command must be said on its own. `left the room` is not a command, and
 anything unrecognised is ignored.
@@ -46,7 +46,8 @@ anything unrecognised is ignored.
 ### Typing
 
 Text goes into a scratch buffer rather than straight into the window, so you can
-fix it before it is written out.
+fix it before it is written out. It is written out when the session ends,
+whether that is `end recording` or a second press on the binding.
 
 | Say | Effect |
 | --- | --- |
@@ -79,6 +80,9 @@ clear.
 | --- | --- |
 | `end recording`, `stop recording`, `stop listening`, `finish`, `that's all` | write the buffer into the focused window and stop listening |
 
+Pressing `Super+Alt+grave` again ends the session the same way, so the buffer is
+written out rather than dropped.
+
 ## The overlay
 
 A small window at the bottom right of the screen, on every workspace, never
@@ -86,8 +90,9 @@ taking focus. It shows the current mode at the top, the commands it recognised
 in grey, and the buffer in white.
 
 If a command does not appear in the grey list, nothing was recognised: say it
-again, a little louder, and pause after it. If you stop a session without
-`end recording`, the buffer is lost.
+again, a little louder, and pause after it. Whatever is in the buffer is
+written into the focused window whenever the session ends, including when a
+press ends it.
 
 ## Requirements
 
