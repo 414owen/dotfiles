@@ -340,9 +340,17 @@ navigate() {
     # --- One utterance: cut it out, transcribe, run its actions ---
     transcribe() {
         # ffmpeg takes seconds, so convert; 32000 bytes are one second.
+        # silencedetect marks where the level crossed its threshold, which is
+        # after a soft onset: "desktop" arrived as "top" until the cut was
+        # widened into the silence on either side. A gap is at least the 0.5s
+        # the detector wants, so 0.25s each way never reaches its neighbour.
         at=$(awk -v s="$1" 'BEGIN { printf "%.2f", s / 32000 }')
-        set -- $(awk -v s="$1" -v e="$2" \
-            'BEGIN { printf "%.6f %.6f", s / 32000, (e - s) / 32000 }')
+        set -- $(awk -v s="$1" -v e="$2" -v pad=0.25 \
+            'BEGIN {
+                start = s / 32000 - pad
+                if (start < 0) start = 0
+                printf "%.6f %.6f", start, e / 32000 + pad - start
+            }')
         timeout 10 ffmpeg -y -nostats -loglevel error \
             -f s16le -ar 16000 -ac 1 -i "$raw" \
             -ss "$1" -t "$2" -f wav "$utterance" </dev/null || return 0

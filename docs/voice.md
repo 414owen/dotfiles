@@ -54,6 +54,12 @@ One continuous `pw-record` stream forks into two consumers: a headerless s16le
 Each completed utterance is cut out with `ffmpeg`, transcribed with
 `whisper-cli`, parsed by `scripts/voice-parse`, and its actions run.
 
+The cut is widened 0.25 s into the silence on each side. `silencedetect` marks
+the moment the level crosses its threshold, and a soft onset crosses it late, so
+a tight cut started after the "des" of "desktop" and whisper heard only "top".
+A gap lasts at least the 0.5 s the detector requires, so 0.25 s on each side
+cannot reach the neighbouring utterance.
+
 A narrow floating `foot` window (app id `voice-overlay`) shows the session,
 refreshed every 0.2 s: the commands recognised so far in grey above, the
 scratch buffer in white below. Only the buffer takes edits, since `type` and
