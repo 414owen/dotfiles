@@ -46,6 +46,16 @@ notify_once() {
     notify-send -t "$notice_ms" "$@" 2>/dev/null
 }
 
+# --- Log ---
+# A dropped or ignored utterance is otherwise invisible, so record what each
+# cut held, what whisper heard, and the actions it produced. VOICE_LOG names
+# another file.
+logfile=${VOICE_LOG:-$HOME/.local/state/voice/navigate.log}
+vlog() {
+    [ -f "$logfile" ] || mkdir -p "$(dirname "$logfile")" 2>/dev/null
+    printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$logfile" 2>/dev/null
+}
+
 # --- Dictate: record, transcribe, insert ---
 # Record with pw-record, transcribe with whisper.cpp, type the result into the
 # focused window with wtype. Press the binding once to record, press it again to
@@ -210,6 +220,7 @@ navigate() {
     # exit on SIGPIPE.
     cleanup() {
         close_overlay
+        vlog "end"
         rm -f "$pidfile" "$notify_file" "$cuts" "$actions" "$raw" "$log" \
             "$utterance" "$buffer" "$buffer.tmp"
         if [ -n "$consumer" ]; then
@@ -249,6 +260,7 @@ navigate() {
 
     printf '%s' $$ >"$pidfile"
     trap 'cleanup; exit 0' TERM INT HUP
+    vlog "start, model $model, audio ${audio_file:-microphone}"
     start_overlay
     # Ongoing state, dismissed by cleanup, so no timeout.
     id=$(notify-send --print-id --app-name voice "Voice navigation" \
@@ -301,18 +313,29 @@ navigate() {
     # --- One utterance: cut it out, transcribe, run its actions ---
     transcribe() {
         # ffmpeg takes seconds, so convert; 32000 bytes are one second.
+        at=$(awk -v s="$1" 'BEGIN { printf "%.2f", s / 32000 }')
         set -- $(awk -v s="$1" -v e="$2" \
             'BEGIN { printf "%.6f %.6f", s / 32000, (e - s) / 32000 }')
         timeout 10 ffmpeg -y -nostats -loglevel error \
             -f s16le -ar 16000 -ac 1 -i "$raw" \
             -ss "$1" -t "$2" -f wav "$utterance" </dev/null || return 0
         # A cut of pure noise would otherwise become invented words.
-        has_speech "$utterance" || return 0
-        timeout 60 whisper-cli -m "$model" -nt -np -f "$utterance" \
-            2>/dev/null </dev/null | "$parser" navigate >"$actions"
-        while read -r action; do
-            run_action $action
-        done <"$actions"
+        if ! has_speech "$utterance"; then
+            vlog "cut at ${at}s dropped by the speech gate"
+            return 0
+        fi
+        text=$(timeout 60 whisper-cli -m "$model" -nt -np -f "$utterance" \
+            2>/dev/null </dev/null | tr '\n' ' ')
+        vlog "cut at ${at}s heard [$text]"
+        printf '%s\n' "$text" | "$parser" navigate >"$actions"
+        if [ -s "$actions" ]; then
+            while read -r action; do
+                vlog "  action [$action]"
+                run_action $action
+            done <"$actions"
+        else
+            vlog "  no command matched"
+        fi
     }
 
     # --- Poll the log: act on every utterance not seen yet ---

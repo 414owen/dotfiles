@@ -56,7 +56,8 @@ Each completed utterance is cut out with `ffmpeg`, transcribed with
 
 A narrow floating `foot` window (app id `voice-overlay`) shows the scratch
 buffer as it grows, refreshed every 0.2 s. sway floats it without keyboard
-focus.
+focus. Only `type` utterances fill the buffer, so a session of focus, move and
+workspace commands leaves the overlay empty while still changing the screen.
 
 Recognised text accumulates in a buffer for the whole session. It is typed into
 the focused window only on `end recording`, so the target window can change
@@ -128,6 +129,7 @@ word inside a long take still passes.
 | `VOICE_NOTICE_MS` | `2000`                                      | expiry of a one-shot notice              |
 | `VOICE_AUDIO_FILE`| unset                                       | read this WAV instead of the microphone  |
 | `VOICE_DRY_RUN`   | unset                                       | with `1`, print each action instead of running it |
+| `VOICE_LOG`       | `~/.local/state/voice/navigate.log`         | session log, appended per utterance      |
 
 The last two are for tests and for replaying a recording.
 
@@ -143,6 +145,16 @@ overlay for text as you speak.
 running it (`navigate` writes those lines to stdout, so sway's `exec` discards
 them), and `VOICE_AUDIO_FILE=<wav>` replays a recording through the same path
 without a microphone.
+
+## Log
+
+Every session appends to `${VOICE_LOG:-$HOME/.local/state/voice/navigate.log}`:
+the model and audio source at start, then one block per utterance with its
+offset in the stream, what `whisper-cli` heard, and either the actions it
+produced or `no command matched`. An utterance the speech gate drops is
+recorded as such. This is the only record of a command that was heard but not
+understood, since a session prints nothing and the overlay shows only the
+buffer.
 
 ## State
 
