@@ -67,6 +67,9 @@ set $menu wofi --show drun
     # Voice dictation: toggle recording, whisper.cpp types the result
     bindsym $mod+grave exec voice dictate
 
+    # Voice navigation: one session, cut on silence, press again to stop
+    bindsym $mod+alt+grave exec voice navigate
+
     # Kill focused window
     bindsym $mod+q kill
 

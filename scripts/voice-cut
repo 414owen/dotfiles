@@ -1,0 +1,54 @@
+#!/bin/sh
+# Cut a raw PCM file into utterances from an ffmpeg silencedetect log.
+#
+#   voice-cut <raw-pcm-file> <silence-log>   "start_byte end_byte" per line
+#
+# The raw file is headerless s16le, 16 kHz, mono: 32000 bytes are one second,
+# so a byte offset divided by 32000 is a timestamp. The silence log is what
+# `ffmpeg -af silencedetect=noise=-30dB:d=0.5 -f null -` writes on stderr.
+#
+# Speech runs from a silence_end to the next silence_start, so a leading or
+# trailing silence bounds the first and last utterance, and speech that runs
+# to the end of the file is bounded by the file size. Utterances under 0.25 s
+# are dropped here, not by the detector's `d=`, so the session and the tests
+# agree on the boundaries.
+
+usage="usage: voice-cut <raw-pcm-file> <silence-log>"
+
+[ $# -eq 2 ] || {
+    printf '%s\n' "$usage" >&2
+    exit 2
+}
+[ -f "$1" ] || {
+    printf '%s\n' "$usage" >&2
+    exit 2
+}
+
+raw=$1
+log=$2
+size=$(wc -c <"$raw")
+
+awk -v size="$size" '
+# 16 kHz, 2 bytes per sample.
+BEGIN { bytes_per_second = 32000; min_bytes = 8000; start = 0; silent = 0 }
+/silence_start:/ {
+    if (!silent) {
+        sub(/.*silence_start: */, "")
+        emit(int($0 * bytes_per_second + 0.5))
+        silent = 1
+    }
+    next
+}
+/silence_end:/ {
+    sub(/.*silence_end: */, "")
+    start = int($0 * bytes_per_second + 0.5)
+    silent = 0
+    next
+}
+END { if (!silent) emit(size) }
+function emit(end) {
+    if (end > size) end = size
+    if (end - start < min_bytes) return
+    printf "%d %d\n", start, end
+}
+' "$log"

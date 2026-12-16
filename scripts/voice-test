@@ -1,6 +1,7 @@
 #!/bin/sh
 # Table test for voice-parse: feed a policy and a transcript on stdin, compare
-# the actions on stdout. No microphone, no display, no network.
+# the actions on stdout. Then the voice-cut cases and a navigate session over a
+# generated WAV. No microphone, no display, no network.
 #
 #   timeout 60 scripts/voice-test
 #
@@ -12,12 +13,16 @@ parser="$dir/voice-parse"
 total=0
 failed=0
 
-check() {
+expect() {
     total=$((1 + total))
-    actual=$(printf '%s' "$2" | timeout 5 "$parser" "$1" 2>/dev/null)
-    [ "$actual" = "$3" ] && return 0
+    [ "$3" = "$2" ] && return 0
     failed=$((1 + failed))
-    printf 'FAIL %s: [%s] wanted [%s] got [%s]\n' "$1" "$2" "$3" "$actual" >&2
+    printf 'FAIL %s: wanted [%s] got [%s]\n' "$1" "$2" "$3" >&2
+}
+
+check() {
+    actual=$(printf '%s' "$2" | timeout 5 "$parser" "$1" 2>/dev/null)
+    expect "$1 [$2]" "$3" "$actual"
 }
 
 while IFS='|' read -r policy transcript expected; do
@@ -107,6 +112,134 @@ if printf 'left' | timeout 5 "$parser" yelling >/dev/null 2>&1; then
     failed=$((1 + failed))
     printf 'FAIL: unknown policy exited 0\n' >&2
 fi
+
+# --- voice-cut: utterances from a silence log ---
+# Fixtures are 1 kHz tones with silences in between, built with ffmpeg and
+# converted the way the session converts them. Scratch files live in a temp
+# dir and are removed on exit.
+voice="$dir/voice"
+cutter="$dir/voice-cut"
+tmp="${XDG_RUNTIME_DIR:-/tmp}/voice-test.$$"
+shims="$tmp/shims"
+silence="silencedetect=noise=-30dB:d=0.5"
+
+rm -rf "$tmp"
+mkdir -p "$shims" || exit 1
+trap 'rm -rf "$tmp"' EXIT INT TERM HUP
+
+# fixture <out> <seconds> <windows to mute>
+fixture() {
+    timeout 20 ffmpeg -y -loglevel error -f lavfi \
+        -i "sine=frequency=1000:duration=$2:sample_rate=16000" \
+        -af "volume=enable='$3':volume=0" -ar 16000 -ac 1 -c:a pcm_s16le "$1" ||
+        { printf 'FAIL: cannot build %s\n' "$1" >&2; exit 1; }
+}
+
+# cut_utterances <wav>: convert to raw PCM, fill a silence log, cut it
+cut_utterances() {
+    timeout 20 ffmpeg -y -loglevel error -i "$1" -f s16le -ar 16000 -ac 1 \
+        "$tmp/raw.pcm" || return 1
+    timeout 20 ffmpeg -nostats -loglevel info -f s16le -ar 16000 -ac 1 \
+        -i "$tmp/raw.pcm" -af "$silence" -f null - 2>"$tmp/silence.log"
+    timeout 10 "$cutter" "$tmp/raw.pcm" "$tmp/silence.log"
+}
+
+count_lines() { printf '%s\n' "$1" | grep -c .; }
+
+# Two half-second bursts with a second of silence between.
+fixture "$tmp/two.wav" 2.0 "between(t,0.5,1.5)"
+actual=$(cut_utterances "$tmp/two.wav")
+expect "cut: two bursts, two utterances" 2 "$(count_lines "$actual")"
+size=$(wc -c <"$tmp/raw.pcm")
+expect "cut: speech starts at byte 0" 0 \
+    "$(printf '%s\n' "$actual" | head -1 | cut -d' ' -f1)"
+expect "cut: speech ends at the file size" "$size" \
+    "$(printf '%s\n' "$actual" | tail -1 | cut -d' ' -f2)"
+
+# The same with a 0.1 s burst in the middle: too short to be an utterance.
+fixture "$tmp/short.wav" 3.1 "between(t,0.5,1.5)+between(t,1.6,2.6)"
+expect "cut: a burst under 0.25 s is dropped" 2 \
+    "$(count_lines "$(cut_utterances "$tmp/short.wav")")"
+
+fixture "$tmp/quiet.wav" 1.0 "between(t,0,1)"
+actual=$(cut_utterances "$tmp/quiet.wav")
+expect "cut: silence only" 0 "$(count_lines "$actual")"
+
+# --- The navigate session, with shims for what talks to the desktop ---
+cat >"$shims/swaymsg" <<'SHIM'
+#!/bin/sh
+printf 'swaymsg %s\n' "$*" >>"$SHIM_CALLS"
+SHIM
+cat >"$shims/wtype" <<'SHIM'
+#!/bin/sh
+printf 'wtype %s\n' "$(cat)" >>"$SHIM_CALLS"
+SHIM
+cat >"$shims/notify-send" <<'SHIM'
+#!/bin/sh
+echo 1
+SHIM
+cat >"$shims/makoctl" <<'SHIM'
+#!/bin/sh
+exit 0
+SHIM
+cat >"$shims/whisper-cli" <<'SHIM'
+#!/bin/sh
+# One hand-written transcript per call, in order.
+calls=0
+[ -f "$SHIM_COUNT" ] && calls=$(cat "$SHIM_COUNT")
+calls=$((1 + calls))
+printf '%s' "$calls" >"$SHIM_COUNT"
+sed -n "${calls}p" "$SHIM_TRANSCRIPTS"
+SHIM
+chmod +x "$shims"/*
+
+export PATH="$shims:$PATH" SHIM_CALLS="$tmp/calls" SHIM_COUNT="$tmp/count" \
+    SHIM_TRANSCRIPTS="$tmp/transcripts"
+: >"$tmp/transcripts"
+: >"$tmp/calls"
+: >"$tmp/model"
+
+# session <dry-run> <wav>: one file-backed session, dry run when 1
+session() {
+    dry=$1
+    VOICE_DRY_RUN=$dry VOICE_AUDIO_FILE="$2" XDG_RUNTIME_DIR="$tmp" \
+        DICTATE_MODEL="$tmp/model" timeout 30 "$voice" navigate
+}
+
+printf 'left\ndesktop three\n' >"$tmp/transcripts"
+expect "navigate dry run prints each action" "focus left
+workspace 3" "$(session 1 "$tmp/two.wav")"
+expect "navigate dry run runs nothing" "" "$(cat "$tmp/calls")"
+
+rm -f "$tmp/count"
+: >"$tmp/calls"
+expect "navigate prints nothing when it runs actions" "" \
+    "$(session "" "$tmp/two.wav")"
+expect "navigate runs the actions" "swaymsg focus left
+swaymsg workspace number 3" "$(cat "$tmp/calls")"
+
+# --- Session start and stop ---
+# A pid file naming a dead process is stale, so a new session starts over it.
+true &
+stale=$!
+wait "$stale"
+mkdir -p "$tmp/voice-navigate"
+printf '%s' "$stale" >"$tmp/voice-navigate/pid"
+rm -f "$tmp/count"
+expect "navigate starts over a stale pid file" 2 \
+    "$(count_lines "$(session 1 "$tmp/two.wav")")"
+
+# A live one is a running session, so the next press stops it instead.
+sleep 30 &
+prior=$!
+printf '%s' "$prior" >"$tmp/voice-navigate/pid"
+expect "navigate stops a live session instead of starting one" "" \
+    "$(session 1 "$tmp/two.wav")"
+wait "$prior" 2>/dev/null
+expect "navigate killed the live session" gone \
+    "$(kill -0 "$prior" 2>/dev/null && echo alive || echo gone)"
+expect "a stopped session leaves no state behind" "" \
+    "$(ls "$tmp/voice-navigate" 2>/dev/null)"
 
 # --- Report ---
 if [ "$failed" -gt 0 ]; then

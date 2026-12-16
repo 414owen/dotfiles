@@ -2,12 +2,17 @@
 # Voice front end.
 #
 #   voice dictate   toggle dictation
+#   voice navigate  continuous commands, press the binding again to stop
 #
-# Needs: whisper-cpp, wtype, libnotify, pipewire. Model defaults to
-# ~/.local/share/whisper.cpp/ggml-base.en.bin; set DICTATE_MODEL to
-# ggml-small.en.bin for better names and jargon, ~3x slower.
+# Needs: whisper-cpp, wtype, libnotify, pipewire, ffmpeg (navigate). Model
+# defaults to ~/.local/share/whisper.cpp/ggml-base.en.bin; set DICTATE_MODEL
+# to ggml-small.en.bin for better names and jargon, ~3x slower.
 
-usage="usage: voice <dictate>"
+usage="usage: voice <dictate|navigate>"
+
+# voice is symlinked into ~/.local/bin, so resolve it to reach its helpers.
+self=$(readlink -f "$0" 2>/dev/null) || self=$0
+scripts_dir=$(dirname "$self")
 
 # --- Dictate: record, transcribe, insert ---
 # Record with pw-record, transcribe with whisper.cpp, type the result into the
@@ -98,9 +103,180 @@ dictate() {
     fi
 }
 
+# --- Navigate: one stream, cut on silence, run actions ---
+# Record one continuous stream with pw-record, tee it into a headerless raw
+# file and into silencedetect, whose log voice-cut turns into utterance byte
+# ranges. Each utterance goes through whisper.cpp and voice-parse, and its
+# actions run with swaymsg or wtype.
+#
+# State lives in $XDG_RUNTIME_DIR/voice-navigate. A pid file naming a live
+# process means a session is running, so a second press stops it instead of
+# starting a second one; a stale pid file is ignored.
+#
+# VOICE_AUDIO_FILE reads a WAV instead of the microphone and VOICE_DRY_RUN=1
+# prints each action instead of running it. Both are for tests.
+navigate() {
+    state="${XDG_RUNTIME_DIR:-/tmp}/voice-navigate"
+    raw="$state/raw.pcm"
+    log="$state/silence.log"
+    pidfile="$state/pid"
+    notify_file="$state/notify-id"
+    cuts="$state/cuts"
+    actions="$state/actions"
+    utterance="$state/utterance.wav"
+    model="${DICTATE_MODEL:-$HOME/.local/share/whisper.cpp/ggml-base.en.bin}"
+    silence="silencedetect=noise=-30dB:d=0.5"
+    audio_file=${VOICE_AUDIO_FILE:-}
+    parser="$scripts_dir/voice-parse"
+    cutter="$scripts_dir/voice-cut"
+
+    consumer=
+    id=
+    tail_ok=
+
+    # --- Cleanup: the one place a session ends ---
+    # Killing the silencedetect ffmpeg closes the pipe, so pw-record and tee
+    # exit on SIGPIPE.
+    cleanup() {
+        rm -f "$pidfile" "$notify_file" "$cuts" "$actions" "$raw" "$log" \
+            "$utterance"
+        if [ -n "$consumer" ]; then
+            kill "$consumer" 2>/dev/null
+            while kill -0 "$consumer" 2>/dev/null; do sleep 0.05; done
+        fi
+        if [ -n "$id" ]; then
+            makoctl dismiss -n "$id" -h 2>/dev/null
+        fi
+    }
+
+    # --- Stop a live session ---
+    if [ -f "$pidfile" ]; then
+        session=$(cat "$pidfile" 2>/dev/null)
+        rm -f "$pidfile"
+        if [ -n "$session" ] && kill -0 "$session" 2>/dev/null; then
+            kill "$session" 2>/dev/null
+            exit 0
+        fi
+    fi
+
+    # --- Start ---
+    mkdir -p "$state" || exit 1
+    rm -f "$raw" "$log" "$cuts" "$actions" "$notify_file"
+    if [ ! -f "$model" ]; then
+        notify-send --app-name voice --urgency=critical "Voice navigation" \
+            "missing model $model" 2>/dev/null
+        exit 1
+    fi
+
+    printf '%s' $$ >"$pidfile"
+    trap 'cleanup; exit 0' TERM INT HUP
+    id=$(notify-send --print-id --app-name voice "Voice navigation" \
+        "listening, press again to stop" 2>/dev/null)
+    [ -n "$id" ] && printf '%s' "$id" >"$notify_file"
+
+    # --- Actions: one line from voice-parse ---
+    run_action() {
+        verb=$1
+        shift
+        if [ "${VOICE_DRY_RUN:-}" = 1 ]; then
+            printf '%s%s\n' "$verb" "${*:+ $*}"
+            return 0
+        fi
+        case $verb in
+            focus) swaymsg "focus $*" ;;
+            move) swaymsg "move $*" ;;
+            workspace) swaymsg "workspace number $*" ;;
+            type) printf '%s' "$*" | wtype - ;;
+            end) cleanup; exit 0 ;;
+            # Item 4 lands here: these edit the scratch buffer instead.
+            untype-line | untype-word) ;;
+        esac
+    }
+
+    # --- One utterance: cut it out, transcribe, run its actions ---
+    transcribe() {
+        # ffmpeg takes seconds, so convert; 32000 bytes are one second.
+        set -- $(awk -v s="$1" -v e="$2" \
+            'BEGIN { printf "%.6f %.6f", s / 32000, (e - s) / 32000 }')
+        timeout 10 ffmpeg -y -nostats -loglevel error \
+            -f s16le -ar 16000 -ac 1 -i "$raw" \
+            -ss "$1" -t "$2" -f wav "$utterance" </dev/null || return 0
+        timeout 60 whisper-cli -m "$model" -nt -np -f "$utterance" \
+            2>/dev/null </dev/null | "$parser" navigate >"$actions"
+        while read -r action; do
+            run_action $action
+        done <"$actions"
+    }
+
+    # --- Poll the log: act on every utterance not seen yet ---
+    # The last cut ends at the file size, so it is complete only once the log's
+    # last event is a silence_start. A live stream waits for that; a file ends
+    # where it ends, so its last utterance has no closing silence and stands.
+    seen=0
+    process_new() {
+        [ -s "$raw" ] || return 0
+        timeout 10 "$cutter" "$raw" "$log" >"$cuts"
+        closed=
+        case $(grep 'silence_' "$log" 2>/dev/null | tail -1) in
+            *silence_start:*) closed=1 ;;
+        esac
+        num_cuts=$(wc -l <"$cuts")
+        count=0
+        while read -r start end; do
+            count=$((1 + count))
+            [ "$count" -le "$seen" ] && continue
+            if [ -z "$tail_ok" ] && [ -z "$closed" ] &&
+                [ "$count" -eq "$num_cuts" ]; then
+                count=$((count - 1))
+                break
+            fi
+            transcribe "$start" "$end"
+        done <"$cuts"
+        seen=$count
+    }
+
+    if [ -n "$audio_file" ]; then
+        # --- From a file: convert once, fill the log, then run it ---
+        # A stuck decode would wedge the session, so both are wrapped.
+        timeout 60 ffmpeg -y -nostats -loglevel error -i "$audio_file" \
+            -f s16le -ar 16000 -ac 1 "$raw" </dev/null
+        if [ ! -s "$raw" ]; then
+            cleanup
+            printf 'voice: cannot read %s\n' "$audio_file" >&2
+            exit 1
+        fi
+        timeout 60 ffmpeg -nostats -loglevel info \
+            -f s16le -ar 16000 -ac 1 -i "$raw" -af "$silence" \
+            -f null - 2>"$log" </dev/null
+        tail_ok=1
+    else
+        # --- From the microphone: one stream, two consumers ---
+        # The silencedetect ffmpeg runs for the whole session, so it is not
+        # wrapped in timeout; the per-utterance cut above is, so a stuck
+        # decode costs one utterance instead of wedging the loop.
+        pw-record --rate 16000 --channels 1 --format s16 - |
+            tee "$raw" |
+            ffmpeg -nostats -loglevel info -f s16le -ar 16000 -ac 1 -i - \
+                -af "$silence" -f null - 2>"$log" &
+        consumer=$!
+    fi
+
+    # --- Run: poll while the stream lives, then a last pass ---
+    if [ -n "$consumer" ]; then
+        while kill -0 "$consumer" 2>/dev/null; do
+            process_new
+            sleep 0.2
+        done
+    fi
+    process_new
+    cleanup
+    exit 0
+}
+
 # --- Dispatch ---
 case $1 in
     dictate) dictate ;;
+    navigate) navigate ;;
     *)
         printf '%s\n' "$usage" >&2
         exit 2
