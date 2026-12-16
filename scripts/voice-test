@@ -65,7 +65,11 @@ navigate|desktop 10|workspace 10
 navigate|desktop three|workspace 3
 navigate|desktop ten|workspace 10
 navigate|desktop one|workspace 1
-navigate|desktop 11|
+navigate|desktop 11|workspace 11
+navigate|desktop 42|workspace 42
+navigate|desktop 999|workspace 999
+navigate|desktop 1000|
+navigate|desktop 03|
 navigate|desktop 0|
 navigate|workspace 3|
 # whisper splits the keyword, and the join is anchored at the start
@@ -73,7 +77,8 @@ navigate|desk top|workspace 2
 navigate|desk top two|workspace 2
 navigate|Desk top 3.|workspace 3
 navigate|desk top ten|workspace 10
-navigate|desk top 11|
+navigate|desk top 11|workspace 11
+navigate|desk top 1000|
 # --- navigate: type ---
 navigate|type hello world|type hello world
 navigate|Type: hello.|type hello

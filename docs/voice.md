@@ -105,7 +105,10 @@ free again, as it was before the grammar existed.
 Token matching is character by character across token boundaries, which is why
 it fixes the split: whisper is forced to use the `top` token without a leading
 space. Terminals carry the space that whisper's BPE tokens include, and the
-first letter may be capitalised.
+first letter may be capitalised, so a keyword starts with a character class:
+`[dD]"esktop"`. The quote is not optional. A bare word after a class parses as
+a reference to a rule of that name, and whisper checks none, so `[dD]esktop`
+crashes the decoder rather than reporting a bad grammar.
 
 whisper's GBNF parser is a port of llama.cpp's, and older: one rule per line, no
 `{m,n}` repetition. How it hooks into sampling has two consequences:
@@ -145,7 +148,10 @@ same recordings decoded unchanged (`left.`, `desktop 2.`).
 
 Bare `desktop` means workspace 2: that convention is a variable in
 `voice-parse` and nowhere else. `workspace 3` is not a command, and neither is
-`desktop 0` or `desktop 11`.
+`desktop 0` or `desktop 1000`. Sway numbers workspaces without a bound, but a
+spoken number above 999 is not a thing, so three digits is the cap. The `1` to
+`10` this used to stop at came from sway's default workspace bindings and meant
+nothing here.
 
 `type` takes at most four words including the keyword itself, so it adds at
 most three words. Longer phrases are ignored whole rather than partly typed.

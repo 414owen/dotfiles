@@ -4,13 +4,16 @@
 # drift into a near miss such as "desk top" for "desktop" or "to" for "two".
 # whisper's BPE tokens carry a leading space, hence the optional space at the
 # start, and the first letter may be capitalised since whisper capitalises the
-# start of an utterance.
+# start of an utterance, so a keyword names its class: [lL]"eft". Quote what
+# follows a class: a bare word there is read as a rule reference, and whisper
+# has no check for an undefined rule, so the grammar crashes the decoder.
 #
 # whisper's GBNF parser takes one rule per line and has no {m,n} repetition.
 #
 # `root` is not optional: end-of-text is never penalised, so an empty result
 # was always reachable. What non-speech needs is somewhere to go, so the
 # grammar offers the annotations whisper emits for it, which voice-parse drops.
+# voice dictate reads this same rule as its list of annotations to remove.
 
 root ::= sp phrase sp punct* sp | sp silent sp
 
@@ -20,20 +23,20 @@ sp ::= " "?
 
 phrase ::= dir | move | desktop | typed | untyped | ending
 
-dir ::= ("l" | "L") "eft" | ("r" | "R") "ight" | ("u" | "U") "p" | ("d" | "D") "own"
+dir ::= [lL]"eft" | [rR]"ight" | [uU]"p" | [dD]"own"
 
-move ::= ("m" | "M") "ove " dir
+move ::= [mM]"ove " dir
 
-desktop ::= ("d" | "D") "esktop" (" " number)?
+desktop ::= [dD]"esktop" (" " number)?
 
-number ::= "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten"
+number ::= [1-9][0-9]?[0-9]? | "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten"
 
-typed ::= ("t" | "T") "ype " word (" " word)? (" " word)?
+typed ::= [tT]"ype " word (" " word)? (" " word)?
 
-untyped ::= ("u" | "U") "ntype" (" line" | " word")?
+untyped ::= [uU]"ntype" (" line" | " word")?
 
-ending ::= ("e" | "E") "nd recording"
+ending ::= [eE]"nd recording"
 
 word ::= [a-zA-Z0-9'-]+
 
-punct ::= "." | "," | "!" | "?" | ":" | "'"
+punct ::= [.,!?:']

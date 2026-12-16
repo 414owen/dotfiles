@@ -88,8 +88,13 @@ case $1 in
         if [ $# -eq 1 ]; then
             printf 'workspace %s\n' "$desktop_workspace"
         elif [ $# -eq 2 ]; then
+            # Workspaces are integer-numbered, so any number goes up to three
+            # digits: above 999 is not something anyone says, and a leading
+            # zero is not a number.
             case $2 in
-                [1-9] | 10) printf 'workspace %s\n' "$2" ;;
+                [1-9] | [1-9][0-9] | [1-9][0-9][0-9])
+                    printf 'workspace %s\n' "$2"
+                    ;;
             esac
         fi
         ;;
