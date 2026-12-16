@@ -183,6 +183,7 @@ navigate() {
     heard="$state/heard"
     overlay_pidfile="$state/overlay"
     model="${DICTATE_MODEL:-$HOME/.local/share/whisper.cpp/ggml-base.en.bin}"
+    grammar="$scripts_dir/voice.gbnf"
     silence="silencedetect=noise=-30dB:d=0.5"
     audio_file=${VOICE_AUDIO_FILE:-}
     parser="$scripts_dir/voice-parse"
@@ -323,6 +324,19 @@ navigate() {
         esac
     }
 
+    # --- Speech to text, held to the grammar when the file is there ---
+    # The grammar stops near misses ("desk top" for "desktop", "to" for
+    # "two") at the decoder, so a refused token never reaches voice-parse.
+    # Without the file decoding is free, which is what older checkouts did.
+    stt() {
+        if [ -f "$grammar" ]; then
+            timeout 60 whisper-cli -m "$model" -nt -np \
+                --grammar "$grammar" --grammar-rule root -f "$1"
+        else
+            timeout 60 whisper-cli -m "$model" -nt -np -f "$1"
+        fi
+    }
+
     # --- One utterance: cut it out, transcribe, run its actions ---
     transcribe() {
         # ffmpeg takes seconds, so convert; 32000 bytes are one second.
@@ -337,8 +351,7 @@ navigate() {
             vlog "cut at ${at}s dropped by the speech gate"
             return 0
         fi
-        text=$(timeout 60 whisper-cli -m "$model" -nt -np -f "$utterance" \
-            2>/dev/null </dev/null | tr '\n' ' ')
+        text=$(stt "$utterance" 2>/dev/null </dev/null | tr '\n' ' ')
         vlog "cut at ${at}s heard [$text]"
         printf '%s\n' "$text" | "$parser" navigate >"$actions"
         if [ -s "$actions" ]; then

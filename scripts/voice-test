@@ -207,6 +207,7 @@ SHIM
 cat >"$shims/whisper-cli" <<'SHIM'
 #!/bin/sh
 # One hand-written transcript per call, in order.
+printf '%s\n' "$*" >>"$SHIM_ARGS"
 calls=0
 [ -f "$SHIM_COUNT" ] && calls=$(cat "$SHIM_COUNT")
 calls=$((1 + calls))
@@ -223,12 +224,14 @@ chmod +x "$shims"/*
 
 export PATH="$shims:$PATH" SHIM_CALLS="$tmp/calls" SHIM_COUNT="$tmp/count" \
     SHIM_TRANSCRIPTS="$tmp/transcripts" SHIM_WTYPE="$tmp/wtype-in" \
-    SHIM_NOTICES="$tmp/notices" SHIM_FOOT="$tmp/foot-calls"
+    SHIM_NOTICES="$tmp/notices" SHIM_FOOT="$tmp/foot-calls" \
+    SHIM_ARGS="$tmp/args"
 : >"$tmp/transcripts"
 : >"$tmp/calls"
 : >"$tmp/wtype-in"
 : >"$tmp/notices"
 : >"$tmp/foot-calls"
+: >"$tmp/args"
 : >"$tmp/model"
 
 # session <dry-run> <wav>: one file-backed session, dry run when 1
@@ -243,6 +246,9 @@ printf 'left\ndesktop three\n' >"$tmp/transcripts"
 expect "navigate dry run prints each action" "focus left
 workspace 3" "$(session 1 "$tmp/two.wav")"
 expect "navigate dry run runs nothing" "" "$(cat "$tmp/calls")"
+expect "navigate asks whisper-cli once per utterance" 2 "$(wc -l <"$tmp/args")"
+expect "navigate holds whisper-cli to the grammar" "" \
+    "$(grep -v -- '--grammar-rule root' "$tmp/args")"
 
 rm -f "$tmp/count"
 : >"$tmp/calls"
@@ -315,6 +321,7 @@ overlay_gone() {
 # End recording closes the overlay it opened.
 rm -f "$tmp/count"
 : >"$tmp/foot-calls"
+: >"$tmp/args"
 printf 'type hello\nend recording\n' >"$tmp/transcripts"
 session "" "$tmp/two.wav" >/dev/null
 expect "overlay: the session opens a foot overlay" 1 \

@@ -1,0 +1,33 @@
+# GBNF grammar for voice navigate.
+#
+# It holds decoding to the phrasing voice-parse matches, so whisper cannot
+# drift into a near miss such as "desk top" for "desktop" or "to" for "two".
+# whisper's BPE tokens carry a leading space, hence the optional space at the
+# start, and the first letter may be capitalised since whisper capitalises the
+# start of an utterance.
+#
+# whisper's GBNF parser takes one rule per line and has no {m,n} repetition.
+
+root ::= sp phrase sp punct* sp
+
+sp ::= " "?
+
+phrase ::= dir | move | desktop | typed | untyped | ending
+
+dir ::= ("l" | "L") "eft" | ("r" | "R") "ight" | ("u" | "U") "p" | ("d" | "D") "own"
+
+move ::= ("m" | "M") "ove " dir
+
+desktop ::= ("d" | "D") "esktop" (" " number)?
+
+number ::= "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten"
+
+typed ::= ("t" | "T") "ype " word (" " word)? (" " word)?
+
+untyped ::= ("u" | "U") "ntype" (" line" | " word")?
+
+ending ::= ("e" | "E") "nd recording"
+
+word ::= [a-zA-Z0-9'-]+
+
+punct ::= "." | "," | "!" | "?" | ":" | "'"

@@ -81,6 +81,28 @@ fragment, so an utterance opening with `desk top` or `un type` is joined before
 matching: `desk top two` switches to workspace 2. The join is anchored at the
 start, so `type desk top` still types `desk top`.
 
+### Grammar
+
+`scripts/voice.gbnf` is a GBNF grammar of the phrasing above, passed to
+`whisper-cli` as `--grammar scripts/voice.gbnf --grammar-rule root`. It refuses
+tokens that cannot start a command, so `desktop` cannot decode as `desk top`
+and `two` cannot decode as `to`. Delete or rename the file and decoding is
+free again, as it was before the grammar existed.
+
+Token matching is character by character across token boundaries, which is why
+it fixes the split: whisper is forced to use the `top` token without a leading
+space. Terminals carry the space that whisper's BPE tokens include, and the
+first letter may be capitalised.
+
+whisper's GBNF parser is a port of llama.cpp's, and older: one rule per line, no
+`{m,n}` repetition. Two consequences of how it hooks into sampling:
+
+- end-of-text is never suppressed, so a cut can stop mid-rule and decode to a
+  fragment such as `M`. `voice-parse` ignores it.
+- a grammar of commands has no way to say "nothing was said", so a noise cut is
+  pushed into the nearest allowed phrase. The speech gate and the 0.25 s
+  minimum cut length still carry that load.
+
 ### Commands
 
 | Utterance            | Effect                                                |
@@ -173,6 +195,7 @@ removes the whole set, so a stale pid file is ignored.
 ## Files
 
 - `scripts/voice` - the two front ends, the speech gate, notices, the overlay
+- `scripts/voice.gbnf` - the GBNF grammar that holds navigate decoding
 - `scripts/voice-parse` - transcript to actions, one action per line
 - `scripts/voice-cut` - silence log to utterance byte ranges
 - `scripts/voice-test` - table test, and the authoritative list of accepted
