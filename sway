@@ -70,6 +70,11 @@ set $menu wofi --show drun
     # Voice navigation: one session, cut on silence, press again to stop
     bindsym $mod+alt+grave exec voice navigate
 
+    # The voice overlay shows the scratch buffer in a narrow floating window at
+    # the top right. no_focus keeps keyboard focus on the application, so the
+    # text wtype types at "end recording" still lands there.
+    for_window [app_id="voice-overlay"] floating enable, border none, no_focus, move position 100 ppt 0 ppt
+
     # Kill focused window
     bindsym $mod+q kill
 

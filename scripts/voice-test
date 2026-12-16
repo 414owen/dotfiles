@@ -187,6 +187,13 @@ cat >"$shims/makoctl" <<'SHIM'
 #!/bin/sh
 exit 0
 SHIM
+cat >"$shims/foot" <<'SHIM'
+#!/bin/sh
+# Never start a terminal: note the launch and stay up until killed. The
+# arguments run over several lines, so they are flattened onto one.
+printf '%s %s\n' "$$" "$(printf '%s' "$*" | tr '\n' ' ')" >>"$SHIM_FOOT"
+exec sleep 30
+SHIM
 cat >"$shims/whisper-cli" <<'SHIM'
 #!/bin/sh
 # One hand-written transcript per call, in order.
@@ -200,11 +207,12 @@ chmod +x "$shims"/*
 
 export PATH="$shims:$PATH" SHIM_CALLS="$tmp/calls" SHIM_COUNT="$tmp/count" \
     SHIM_TRANSCRIPTS="$tmp/transcripts" SHIM_WTYPE="$tmp/wtype-in" \
-    SHIM_NOTICES="$tmp/notices"
+    SHIM_NOTICES="$tmp/notices" SHIM_FOOT="$tmp/foot-calls"
 : >"$tmp/transcripts"
 : >"$tmp/calls"
 : >"$tmp/wtype-in"
 : >"$tmp/notices"
+: >"$tmp/foot-calls"
 : >"$tmp/model"
 
 # session <dry-run> <wav>: one file-backed session, dry run when 1
@@ -273,6 +281,68 @@ wait "$prior" 2>/dev/null
 expect "navigate killed the live session" gone \
     "$(kill -0 "$prior" 2>/dev/null && echo alive || echo gone)"
 expect "a stopped session leaves no state behind" "" \
+    "$(ls "$tmp/voice-navigate" 2>/dev/null)"
+
+# --- Overlay ---
+# The session opens a narrow foot client holding the buffer and closes it when
+# the session ends, however it ends. The foot shim records its pid and its
+# arguments, so a recorded pid that still answers kill -0 is a window left
+# behind.
+overlay_gone() {
+    while read -r pid rest; do
+        kill -0 "$pid" 2>/dev/null && return 1
+    done <"$SHIM_FOOT"
+    return 0
+}
+
+# End recording closes the overlay it opened.
+rm -f "$tmp/count"
+: >"$tmp/foot-calls"
+printf 'type hello\nend recording\n' >"$tmp/transcripts"
+session "" "$tmp/two.wav" >/dev/null
+expect "overlay: the session opens a foot overlay" 1 \
+    "$(grep -c -- '--app-id=voice-overlay' "$tmp/foot-calls")"
+expect "overlay: end recording closes it" gone \
+    "$(overlay_gone && echo gone || echo alive)"
+expect "overlay: end recording leaves no state behind" "" \
+    "$(ls "$tmp/voice-navigate" 2>/dev/null)"
+
+# A second press on a live session closes the session and its overlay.
+sleep 30 &
+press_pid=$!
+"$shims/foot" --app-id=voice-overlay &
+press_overlay=$!
+mkdir -p "$tmp/voice-navigate"
+printf '%s' "$press_pid" >"$tmp/voice-navigate/pid"
+printf '%s' "$press_overlay" >"$tmp/voice-navigate/overlay"
+expect "overlay: a second press starts no session" "" \
+    "$(session 1 "$tmp/two.wav")"
+wait "$press_pid" 2>/dev/null
+expect "overlay: a second press kills the session" gone \
+    "$(kill -0 "$press_pid" 2>/dev/null && echo alive || echo gone)"
+expect "overlay: a second press closes the overlay" gone \
+    "$(kill -0 "$press_overlay" 2>/dev/null && echo alive || echo gone)"
+expect "overlay: a second press leaves no state behind" "" \
+    "$(ls "$tmp/voice-navigate" 2>/dev/null)"
+
+# A session killed hard cannot clean up, so its overlay and state files stay.
+# The next start clears the leftover window before opening its own.
+sleep 30 &
+killed_pid=$!
+printf '%s' "$killed_pid" >"$tmp/voice-navigate/pid"
+"$shims/foot" --app-id=voice-overlay &
+killed_overlay=$!
+printf '%s' "$killed_overlay" >"$tmp/voice-navigate/overlay"
+kill -KILL "$killed_pid" 2>/dev/null
+wait "$killed_pid" 2>/dev/null
+: >"$tmp/transcripts"
+rm -f "$tmp/count"
+session 1 "$tmp/two.wav" >/dev/null
+expect "overlay: a killed session's window is closed" gone \
+    "$(kill -0 "$killed_overlay" 2>/dev/null && echo alive || echo gone)"
+expect "overlay: the next start closes its own overlay" gone \
+    "$(overlay_gone && echo gone || echo alive)"
+expect "overlay: a killed session leaves no state behind" "" \
     "$(ls "$tmp/voice-navigate" 2>/dev/null)"
 
 # --- Report ---

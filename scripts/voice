@@ -4,9 +4,9 @@
 #   voice dictate   toggle dictation
 #   voice navigate  continuous commands, press the binding again to stop
 #
-# Needs: whisper-cpp, wtype, libnotify, pipewire, ffmpeg (navigate). Model
-# defaults to ~/.local/share/whisper.cpp/ggml-base.en.bin; set DICTATE_MODEL
-# to ggml-small.en.bin for better names and jargon, ~3x slower.
+# Needs: whisper-cpp, wtype, libnotify, pipewire, ffmpeg and foot (navigate).
+# Model defaults to ~/.local/share/whisper.cpp/ggml-base.en.bin; set
+# DICTATE_MODEL to ggml-small.en.bin for better names and jargon, ~3x slower.
 
 usage="usage: voice <dictate|navigate>"
 
@@ -125,6 +125,7 @@ navigate() {
     actions="$state/actions"
     utterance="$state/utterance.wav"
     buffer="$state/buffer"
+    overlay_pidfile="$state/overlay"
     model="${DICTATE_MODEL:-$HOME/.local/share/whisper.cpp/ggml-base.en.bin}"
     silence="silencedetect=noise=-30dB:d=0.5"
     audio_file=${VOICE_AUDIO_FILE:-}
@@ -135,10 +136,35 @@ navigate() {
     id=
     tail_ok=
 
+    # --- Overlay: a narrow foot client showing the buffer ---
+    # foot runs a shell loop that clears its screen and prints the buffer every
+    # 0.2 s. The loop stops once the session pid is gone, so a killed session
+    # takes its window with it. sway floats it without keyboard focus.
+    close_overlay() {
+        [ -f "$overlay_pidfile" ] || return 0
+        overlay_pid=$(cat "$overlay_pidfile" 2>/dev/null)
+        rm -f "$overlay_pidfile"
+        if [ -n "$overlay_pid" ]; then
+            kill "$overlay_pid" 2>/dev/null
+            wait "$overlay_pid" 2>/dev/null
+        fi
+    }
+
+    start_overlay() {
+        foot --app-id=voice-overlay -W 34x9 -- sh -c '
+            while kill -0 "$1" 2>/dev/null; do
+                printf "\033[H\033[2J"
+                cat "$2" 2>/dev/null
+                sleep 0.2
+            done' overlay "$$" "$buffer" &
+        printf '%s' $! >"$overlay_pidfile"
+    }
+
     # --- Cleanup: the one place a session ends ---
     # Killing the silencedetect ffmpeg closes the pipe, so pw-record and tee
     # exit on SIGPIPE.
     cleanup() {
+        close_overlay
         rm -f "$pidfile" "$notify_file" "$cuts" "$actions" "$raw" "$log" \
             "$utterance" "$buffer" "$buffer.tmp"
         if [ -n "$consumer" ]; then
@@ -155,6 +181,9 @@ navigate() {
         session=$(cat "$pidfile" 2>/dev/null)
         rm -f "$pidfile"
         if [ -n "$session" ] && kill -0 "$session" 2>/dev/null; then
+            # Close the overlay here too: the session's own cleanup may never
+            # run if it is killed hard.
+            close_overlay
             kill "$session" 2>/dev/null
             exit 0
         fi
@@ -162,6 +191,8 @@ navigate() {
 
     # --- Start ---
     mkdir -p "$state" || exit 1
+    # An overlay left behind by a session that died without cleanup.
+    close_overlay
     rm -f "$raw" "$log" "$cuts" "$actions" "$notify_file" "$buffer" \
         "$buffer.tmp"
     : >"$buffer"
@@ -173,6 +204,7 @@ navigate() {
 
     printf '%s' $$ >"$pidfile"
     trap 'cleanup; exit 0' TERM INT HUP
+    start_overlay
     id=$(notify-send --print-id --app-name voice "Voice navigation" \
         "listening, press again to stop" 2>/dev/null)
     [ -n "$id" ] && printf '%s' "$id" >"$notify_file"
