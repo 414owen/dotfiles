@@ -203,6 +203,12 @@ calls=$((1 + calls))
 printf '%s' "$calls" >"$SHIM_COUNT"
 sed -n "${calls}p" "$SHIM_TRANSCRIPTS"
 SHIM
+cat >"$shims/pw-record" <<'SHIM'
+#!/bin/sh
+# Never open a microphone: stay up so the recording notice keeps reporting a
+# take in progress.
+exec sleep 30
+SHIM
 chmod +x "$shims"/*
 
 export PATH="$shims:$PATH" SHIM_CALLS="$tmp/calls" SHIM_COUNT="$tmp/count" \
@@ -377,6 +383,89 @@ printf 'left\n' >"$tmp/transcripts"
 rm -f "$tmp/count"
 expect "dictate: a loud take types its transcript" "left" \
     "$(dictate_take "$tmp/two.wav")"
+
+# --- Notice expiry ---
+# A one-shot notice reports something that has already happened, so it expires
+# after two seconds (VOICE_NOTICE_MS moves that). The recording and listening
+# notices report an ongoing state and are dismissed explicitly instead, so they
+# carry no timeout.
+notice_timeout() {
+    body=$2
+    while IFS= read -r notice; do
+        case $notice in
+            *"$body"*) ;;
+            *) continue ;;
+        esac
+        set -- $notice
+        while [ $# -gt 1 ]; do
+            if [ "$1" = -t ]; then
+                printf '%s\n' "$2"
+                return 0
+            fi
+            shift
+        done
+        printf 'none\n'
+        return 0
+    done <"$1"
+    printf 'missing\n'
+}
+
+# An empty edit is one-shot, the listening notice is not.
+printf 'untype\n' >"$tmp/transcripts"
+rm -f "$tmp/count"
+: >"$tmp/notices"
+session "" "$tmp/two.wav" >/dev/null
+expect "notice: buffer is empty expires after two seconds" 2000 \
+    "$(notice_timeout "$tmp/notices" 'buffer is empty')"
+expect "notice: listening has no timeout" none \
+    "$(notice_timeout "$tmp/notices" listening)"
+
+# The recording notice is opened with --print-id and must outlive the take.
+rm -f "$tmp/dictate/pid" "$tmp/dictate/notify-id"
+: >"$tmp/notices"
+XDG_RUNTIME_DIR="$tmp" DICTATE_MODEL="$tmp/model" timeout 30 "$voice" dictate \
+    >/dev/null 2>&1
+recpid=$(cat "$tmp/dictate/pid" 2>/dev/null)
+[ -n "$recpid" ] && kill "$recpid" 2>/dev/null
+rm -f "$tmp/dictate/pid" "$tmp/dictate/notify-id"
+expect "notice: recording has no timeout" none \
+    "$(notice_timeout "$tmp/notices" 'recording, press again to insert')"
+
+# The stop half replaces that notice with one-shot ones.
+rm -f "$tmp/count"
+: >"$tmp/notices"
+printf ' you\n' >"$tmp/transcripts"
+dictate_take "$tmp/empty.wav" >/dev/null
+expect "notice: transcribing expires after two seconds" 2000 \
+    "$(notice_timeout "$tmp/notices" transcribing)"
+expect "notice: no speech detected expires after two seconds" 2000 \
+    "$(notice_timeout "$tmp/notices" 'no speech detected')"
+expect "notice: the stop half sends no timeout-free notice" 2 \
+    "$(grep -c -- '-t 2000' "$tmp/notices")"
+
+rm -f "$tmp/count"
+: >"$tmp/notices"
+: >"$tmp/transcripts"
+dictate_take "$tmp/two.wav" >/dev/null
+expect "notice: nothing recognised expires after two seconds" 2000 \
+    "$(notice_timeout "$tmp/notices" 'nothing recognised')"
+
+# A missing model is one-shot, and VOICE_NOTICE_MS moves the expiry.
+missing_model() {
+    XDG_RUNTIME_DIR="$tmp" DICTATE_MODEL="$tmp/no-model" \
+        timeout 30 "$voice" dictate >/dev/null 2>&1
+}
+: >"$tmp/notices"
+missing_model
+expect "notice: missing model expires after two seconds" 2000 \
+    "$(notice_timeout "$tmp/notices" 'missing model')"
+VOICE_NOTICE_MS=500
+export VOICE_NOTICE_MS
+: >"$tmp/notices"
+missing_model
+unset VOICE_NOTICE_MS
+expect "notice: VOICE_NOTICE_MS moves the expiry" 500 \
+    "$(notice_timeout "$tmp/notices" 'missing model')"
 
 # --- Report ---
 if [ "$failed" -gt 0 ]; then

@@ -36,6 +36,16 @@ has_speech() {
         'BEGIN { exit !(peak > min_db) }'
 }
 
+# --- Notices ---
+# A one-shot notice reports something that has already happened, so it expires
+# on its own. VOICE_NOTICE_MS moves the expiry. A notice reporting an ongoing
+# state (recording, listening) is dismissed explicitly when that state ends and
+# is sent with --print-id instead, without a timeout.
+notice_ms=${VOICE_NOTICE_MS:-2000}
+notify_once() {
+    notify-send -t "$notice_ms" "$@" 2>/dev/null
+}
+
 # --- Dictate: record, transcribe, insert ---
 # Record with pw-record, transcribe with whisper.cpp, type the result into the
 # focused window with wtype. Press the binding once to record, press it again to
@@ -65,7 +75,7 @@ dictate() {
         if [ -n "$id" ]; then
             set -- "--replace-id=$id" "$@"
         fi
-        notify-send --app-name dictate "$@" "Dictation" "$body" 2>/dev/null
+        notify_once --app-name dictate "$@" "Dictation" "$body"
     }
 
     # --- Stop recording, transcribe, insert ---
@@ -121,6 +131,7 @@ dictate() {
         exit 1
     fi
 
+    # Ongoing state, dismissed once the text is in, so no timeout.
     id=$(notify-send --print-id --app-name dictate "Dictation" \
         "recording, press again to insert" 2>/dev/null)
     if [ -n "$id" ]; then
@@ -231,22 +242,22 @@ navigate() {
         "$buffer.tmp"
     : >"$buffer"
     if [ ! -f "$model" ]; then
-        notify-send --app-name voice --urgency=critical "Voice navigation" \
-            "missing model $model" 2>/dev/null
+        notify_once --app-name voice --urgency=critical "Voice navigation" \
+            "missing model $model"
         exit 1
     fi
 
     printf '%s' $$ >"$pidfile"
     trap 'cleanup; exit 0' TERM INT HUP
     start_overlay
+    # Ongoing state, dismissed by cleanup, so no timeout.
     id=$(notify-send --print-id --app-name voice "Voice navigation" \
         "listening, press again to stop" 2>/dev/null)
     [ -n "$id" ] && printf '%s' "$id" >"$notify_file"
 
     # Editing an empty buffer is a no-op with a notice, not an error.
     empty_buffer() {
-        notify-send --app-name voice "Voice navigation" "buffer is empty" \
-            2>/dev/null
+        notify_once --app-name voice "Voice navigation" "buffer is empty"
     }
 
     # --- Actions: one line from voice-parse ---
