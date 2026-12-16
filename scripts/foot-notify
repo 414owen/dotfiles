@@ -1,0 +1,38 @@
+#!/bin/sh
+# foot [desktop-notifications] helper: displays notifications via notify-send
+# and focuses the originating foot window when the default action is invoked
+# (i.e. left-clicking the notification in mako). The window is also marked so
+# a sway keybinding can focus it after the notification is gone.
+#
+# Usage: foot-notify APP_ID TITLE BODY [--action name=label]...
+#
+# foot spawns this directly, so our parent PID is the foot process owning the
+# window; sway's [pid=...] criterion focuses it. (foot's own xdg-activation
+# token path is passed through, but mako 1.11 sends an empty token.)
+app_id=$1
+title=$2
+body=$3
+shift 3
+
+foot_pid=$PPID
+swaymsg -q "[pid=$foot_pid] mark last-notify" 2>/dev/null
+tokf=$(mktemp) || exit 1
+actf=$(mktemp) || exit 1
+exec 3>"$tokf" 4>"$actf"
+
+notify-send --wait --print-id \
+    --activation-token-fd=3 --selected-action-fd=4 \
+    --app-name "$app_id" --icon "$app_id" \
+    "$@" -- "$title" "$body"
+rc=$?
+
+tok=$(cat "$tokf")
+act=$(cat "$actf")
+rm -f "$tokf" "$actf"
+
+[ -n "$act" ] && printf '%s\n' "$act"
+[ -n "$tok" ] && printf 'xdgtoken=%s\n' "$tok"
+
+[ "$act" = default ] && swaymsg -q "[pid=$foot_pid] focus"
+
+exit $rc

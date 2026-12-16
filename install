@@ -99,6 +99,7 @@ link scripts/change-brightness.pl ~/.local/bin/change-brightness.pl
 link scripts/gpg-wrapper.sh ~/.local/bin/gpg-wrapper.sh
 link scripts/pinentry-wrapper.sh ~/.local/bin/pinentry-wrapper.sh
 link scripts/fzf-notes ~/.local/bin/fzf-notes
+link scripts/foot-notify ~/.local/bin/foot-notify
 link ironbar/config.toml ~/.config/ironbar/config.toml
 link mako ~/.config/mako/config
 link gtkrc-2.0 ~/.gtkrc-2.0
