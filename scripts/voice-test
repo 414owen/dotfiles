@@ -1,0 +1,116 @@
+#!/bin/sh
+# Table test for voice-parse: feed a policy and a transcript on stdin, compare
+# the actions on stdout. No microphone, no display, no network.
+#
+#   timeout 60 scripts/voice-test
+#
+# Each row is policy|transcript|expected actions, expected empty when the
+# utterance must be ignored.
+
+dir=$(dirname "$0")
+parser="$dir/voice-parse"
+total=0
+failed=0
+
+check() {
+    total=$((1 + total))
+    actual=$(printf '%s' "$2" | timeout 5 "$parser" "$1" 2>/dev/null)
+    [ "$actual" = "$3" ] && return 0
+    failed=$((1 + failed))
+    printf 'FAIL %s: [%s] wanted [%s] got [%s]\n' "$1" "$2" "$3" "$actual" >&2
+}
+
+while IFS='|' read -r policy transcript expected; do
+    case $policy in
+        '' | '#'*) continue ;;
+    esac
+    check "$policy" "$transcript" "$expected"
+done <<'CASES'
+# --- dictate: verbatim text, keywords included ---
+dictate|hello world|type hello world
+dictate|left|type left
+dictate|untype word|type untype word
+dictate|end recording|type end recording
+dictate|Left, the room.|type Left, the room.
+dictate|[BLANK_AUDIO]|type [BLANK_AUDIO]
+dictate|desktop|type desktop
+dictate||
+# --- navigate: focus ---
+navigate|left|focus left
+navigate|right|focus right
+navigate|up|focus up
+navigate|down|focus down
+navigate|Left.|focus left
+navigate|Left,|focus left
+navigate|UP!|focus up
+# --- navigate: move ---
+navigate|move left|move left
+navigate|move right|move right
+navigate|move up|move up
+navigate|move down|move down
+navigate|Move down.|move down
+navigate|move it down|
+# --- navigate: desktop ---
+navigate|desktop|workspace 2
+navigate|Desktop.|workspace 2
+navigate|desktop 1|workspace 1
+navigate|desktop 2|workspace 2
+navigate|desktop 3|workspace 3
+navigate|desktop 10|workspace 10
+navigate|desktop three|workspace 3
+navigate|desktop ten|workspace 10
+navigate|desktop one|workspace 1
+navigate|desktop 11|
+navigate|desktop 0|
+navigate|workspace 3|
+# --- navigate: type ---
+navigate|type hello world|type hello world
+navigate|Type: hello.|type hello
+navigate|type one two three|type 1 2 3
+navigate|type|
+navigate|type hello there my friend and more|
+# --- navigate: untype ---
+navigate|untype|untype-line
+navigate|untype line|untype-line
+navigate|untype word|untype-word
+navigate|Untype word.|untype-word
+navigate|untype words|
+navigate|untype the line|
+# --- navigate: end ---
+navigate|end recording|end
+navigate|End recording.|end
+navigate|end|
+navigate|end the recording|
+# --- navigate: ignored utterances ---
+navigate|left the room|
+navigate|left over|
+navigate|left left left left left|
+navigate|
+navigate|   |
+navigate|[BLANK_AUDIO]|
+navigate|(silence)|
+navigate|(silence) [BLANK_AUDIO]|
+navigate|[BLANK_AUDIO] left (silence)|focus left
+navigate|the left|
+navigate|nice weather today|
+navigate|goal left|
+CASES
+
+# --- Bad policy is a usage error ---
+total=$((1 + total))
+if printf 'left' | timeout 5 "$parser" >/dev/null 2>&1; then
+    failed=$((1 + failed))
+    printf 'FAIL: no policy exited 0\n' >&2
+fi
+total=$((1 + total))
+if printf 'left' | timeout 5 "$parser" yelling >/dev/null 2>&1; then
+    failed=$((1 + failed))
+    printf 'FAIL: unknown policy exited 0\n' >&2
+fi
+
+# --- Report ---
+if [ "$failed" -gt 0 ]; then
+    printf '%s of %s cases failed\n' "$failed" "$total" >&2
+    exit 1
+fi
+printf '%s cases passed\n' "$total"

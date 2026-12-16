@@ -1,0 +1,113 @@
+#!/bin/sh
+# Turn a speech transcript into voice actions.
+#
+#   voice-parse <dictate|navigate>   transcript on stdin, actions on stdout
+#
+# Writes one action per line and nothing else: focus <dir>, move <dir>,
+# workspace <n>, type <text>, untype-line, untype-word, end. An ignored
+# utterance writes no line. The caller maps actions to commands, so nothing
+# here runs a command.
+#
+# Under dictate the transcript is text, keyword or not. Under navigate the
+# transcript is normalised before matching: bracketed non-speech such as
+# [BLANK_AUDIO] and (silence) dropped, lowercased, punctuation stripped,
+# number words to digits, spaces collapsed. A command must match the whole
+# utterance and hold at most 4 words, so "left the room" is not a command.
+
+# Bare "desktop" means this workspace: the convention lives here only.
+desktop_workspace=2
+max_words=4
+
+usage="usage: voice-parse <dictate|navigate>"
+
+policy=$1
+case $policy in
+    dictate | navigate) ;;
+    *)
+        printf '%s\n' "$usage" >&2
+        exit 2
+        ;;
+esac
+
+# Command substitution drops the trailing newline whisper adds.
+transcript=$(cat)
+[ -n "$transcript" ] || exit 0
+
+# --- Dictate: the whole transcript is text ---
+if [ "$policy" = dictate ]; then
+    printf 'type %s\n' "$transcript"
+    exit 0
+fi
+
+# --- Navigate: normalise ---
+words=$(printf '%s\n' "$transcript" |
+    tr '\n' ' ' |
+    sed -e 's/\[[^]]*\]//g' -e 's/([^)]*)//g' |
+    LC_ALL=C tr '[:upper:]' '[:lower:]' |
+    LC_ALL=C tr -d '[:punct:]' |
+    sed -e 's/  */ /g' -e 's/^ *//' -e 's/ *$//')
+[ -n "$words" ] || exit 0
+
+set -- $words
+[ $# -le "$max_words" ] || exit 0
+
+# --- Number words to digits ---
+normalised=
+for word in "$@"; do
+    case $word in
+        one) word=1 ;; two) word=2 ;; three) word=3 ;; four) word=4 ;;
+        five) word=5 ;; six) word=6 ;; seven) word=7 ;; eight) word=8 ;;
+        nine) word=9 ;; ten) word=10 ;;
+    esac
+    normalised="$normalised $word"
+done
+set -- $normalised
+
+# --- Whole-utterance match ---
+case $1 in
+    left | right | up | down)
+        if [ $# -eq 1 ]; then
+            printf 'focus %s\n' "$1"
+        fi
+        ;;
+    move)
+        if [ $# -eq 2 ]; then
+            case $2 in
+                left | right | up | down) printf 'move %s\n' "$2" ;;
+            esac
+        fi
+        ;;
+    desktop)
+        if [ $# -eq 1 ]; then
+            printf 'workspace %s\n' "$desktop_workspace"
+        elif [ $# -eq 2 ]; then
+            case $2 in
+                [1-9] | 10) printf 'workspace %s\n' "$2" ;;
+            esac
+        fi
+        ;;
+    type)
+        if [ $# -ge 2 ]; then
+            shift
+            printf 'type %s\n' "$*"
+        fi
+        ;;
+    untype)
+        case $# in
+            1) printf 'untype-line\n' ;;
+            2)
+                case $2 in
+                    line) printf 'untype-line\n' ;;
+                    word) printf 'untype-word\n' ;;
+                esac
+                ;;
+        esac
+        ;;
+    end)
+        if [ $# -eq 2 ] && [ "$2" = recording ]; then
+            printf 'end\n'
+        fi
+        ;;
+esac
+
+exit 0
