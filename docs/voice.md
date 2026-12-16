@@ -56,10 +56,20 @@ state directory means a session is live, so a second press stops it instead of
 starting a second one.
 
 One continuous `pw-record` stream forks into two consumers: a headerless s16le
-16 kHz mono file, and `ffmpeg`'s `silencedetect` filter at `-30dB` for `0.5s`.
+16 kHz mono file, and `ffmpeg`'s `silencedetect` filter for `0.5s`, preceded by
+`afftdn` for the reason below.
 `scripts/voice-cut` turns the silence log into byte ranges, one per utterance.
 Each completed utterance is cut out with `ffmpeg`, transcribed with
 `whisper-cli`, parsed by `scripts/voice-parse`, and its actions run.
+
+The detector runs on a denoised copy of the stream, not on the recording. On
+this microphone the noise floor sits about 2 dB under the mean level of speech,
+so a plain level threshold is fragile in a way that hits short words hardest:
+`right` and `left` are one syllable, and their whole duration could stay under
+a `-30dB` threshold, in which case no utterance was cut at all and nothing
+happened, with nothing in the log. `afftdn` tracks the noise and subtracts it,
+which buys about 10 dB, and the threshold then sits at `-40dB`, well under
+speech instead of a few dB over the noise. `VOICE_SILENCE_DB` moves it.
 
 The cut is widened 0.25 s into the silence on each side. `silencedetect` marks
 the moment the level crosses its threshold, and a soft onset crosses it late, so
@@ -221,6 +231,7 @@ word inside a long take still passes.
 | ----------------- | ------------------------------------------- | ---------------------------------------- |
 | `DICTATE_MODEL`   | `~/.local/share/whisper.cpp/ggml-base.en.bin` | model file. `ggml-small.en.bin` gets names and jargon right at about 3x the CPU time |
 | `VOICE_MIN_DB`    | `-40`                                       | speech gate peak threshold in dB         |
+| `VOICE_SILENCE_DB` | `-40` | detector threshold in dB, measured after denoising |
 | `VOICE_NOTICE_MS` | `2000`                                      | expiry of a one-shot notice              |
 | `VOICE_AUDIO_FILE`| unset                                       | read this WAV instead of the microphone  |
 | `VOICE_DRY_RUN`   | unset                                       | with `1`, print each action instead of running it |
@@ -235,6 +246,11 @@ below the threshold for `0.5s`, no utterance is ever cut and nothing reaches
 the parser. Check that the default source is the one you speak into
 (`wpctl status`, `wpctl set-default <id>`), and watch the scratch buffer in the
 overlay for text as you speak.
+
+An utterance that leaves no `heard [...]` line in the log was never cut: the
+detector did not find speech, not the parser ignoring it. A short word is the
+likely one, since it has the least chance to clear the threshold. Move
+`VOICE_SILENCE_DB` down a few dB and try again.
 
 `VOICE_DRY_RUN=1 voice navigate` from a terminal prints each action instead of
 running it (`navigate` writes those lines to stdout, so sway's `exec` discards

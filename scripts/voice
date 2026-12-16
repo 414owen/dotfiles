@@ -210,7 +210,13 @@ navigate() {
     mode_file="$state/mode"
     overlay_pidfile="$state/overlay"
     model="${DICTATE_MODEL:-$HOME/.local/share/whisper.cpp/ggml-base.en.bin}"
-    silence="silencedetect=noise=-30dB:d=0.5"
+    # The microphone's noise floor sits a few dB below speech, so a plain
+    # level threshold is fragile: a short word such as "right" can never rise
+    # clear of it and produces no cut at all, which is why it seemed to work
+    # only sometimes. afftdn tracks the noise and subtracts it, which buys
+    # about 10 dB, so the threshold can sit well below speech instead of a few
+    # dB above the noise. VOICE_SILENCE_DB moves it.
+    silence="afftdn=nf=-30,silencedetect=noise=${VOICE_SILENCE_DB:--40}dB:d=0.5"
     audio_file=${VOICE_AUDIO_FILE:-}
     parser="$scripts_dir/voice-parse"
     cutter="$scripts_dir/voice-cut"

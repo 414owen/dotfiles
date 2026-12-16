@@ -180,7 +180,9 @@ voice="$dir/voice"
 cutter="$dir/voice-cut"
 tmp="${XDG_RUNTIME_DIR:-/tmp}/voice-test.$$"
 shims="$tmp/shims"
-silence="silencedetect=noise=-30dB:d=0.5"
+# The same filter voice builds for its detector, with the default threshold.
+silence_db=${VOICE_SILENCE_DB:--40}
+silence="afftdn=nf=-30,silencedetect=noise=${silence_db}dB:d=0.5"
 
 rm -rf "$tmp"
 mkdir -p "$shims" || exit 1
@@ -223,6 +225,19 @@ expect "cut: a burst under 0.25 s is dropped" 2 \
 fixture "$tmp/quiet.wav" 1.0 "between(t,0,1)"
 actual=$(cut_utterances "$tmp/quiet.wav")
 expect "cut: silence only" 0 "$(count_lines "$actual")"
+
+# --- A word under the microphone's noise floor ---
+# The noise floor sits a few dB under speech, so a short word can stay below a
+# plain -30 dB threshold and never be cut at all: "right" and "left" worked
+# only sometimes. The detector subtracts the noise before thresholding, so the
+# word still becomes an utterance.
+timeout 20 ffmpeg -y -loglevel error -f lavfi -t 4 \
+    -i "anoisesrc=c=pink:a=0.02:seed=1" -f lavfi -t 0.3 \
+    -i "sine=frequency=300" -filter_complex \
+    "[1:a]volume=-16dB,adelay=1000|1000[t];[0:a][t]amix=inputs=2:duration=first:normalize=0" \
+    -ar 16000 -ac 1 "$tmp/noisy.wav"
+expect "cut: a word under a noisy floor is cut" 1 \
+    "$(count_lines "$(cut_utterances "$tmp/noisy.wav")")"
 
 # --- The navigate session, with shims for what talks to the desktop ---
 cat >"$shims/swaymsg" <<'SHIM'
@@ -324,6 +339,13 @@ expect "navigate prints nothing when it runs actions" "" \
     "$(session "" "$tmp/two.wav")"
 expect "navigate runs the actions" "swaymsg focus left
 swaymsg workspace number 3" "$(cat "$tmp/calls")"
+# The same quiet word, end to end: no cut before the denoise, an action now.
+printf 'left\n' >"$tmp/transcripts"
+rm -f "$tmp/count"
+: >"$tmp/calls"
+session "" "$tmp/noisy.wav" >/dev/null
+expect "navigate: a quiet word still runs its action" "swaymsg focus left" \
+    "$(cat "$tmp/calls")"
 
 # --- The scratch buffer ---
 # Five utterances: edit an empty buffer, type two lines, drop the last word,
