@@ -67,17 +67,38 @@ A gap lasts at least the 0.5 s the detector requires, so 0.25 s on each side
 cannot reach the neighbouring utterance.
 
 A narrow floating `foot` window (app id `voice-overlay`) shows the session: the
-commands recognised so far in grey above, the scratch buffer in white below. It
-redraws only when those files change, and erases each line as it writes it,
-because a full clear every 0.2 s flickers. Only the buffer takes edits, since `type` and
-`untype` act on it, so a `type` utterance appears as white text and every other
-command as a grey `<transcript> -> <action>` line. A session of focus, move and
-workspace commands therefore leaves the white section empty while still
-changing the screen. `sway` floats the window without keyboard focus.
+current mode dim at the top, the commands recognised so far in grey below it,
+and the scratch buffer in white at the bottom. It redraws only when those files
+change, and erases each line as it writes it, because a full clear every 0.2 s
+flickers. Only the buffer takes edits, since `type` and `untype` act on it, so a
+`type` utterance appears as white text and every other command as a grey
+`<transcript> -> <action>` line. A session of focus, move and workspace
+commands therefore leaves the white section empty while still changing the
+screen. `sway` floats the window without keyboard focus.
 
 Recognised text accumulates in a buffer for the whole session. It is typed into
 the focused window only on `end recording`, so the target window can change
 while the session runs.
+
+### Modes
+A session is in one of two modes, written to the state file `mode` and shown
+dim at the top of the overlay.
+
+- command mode, the default: every utterance is a command, decoded under the
+  grammar.
+- transcription mode, entered by saying `in transcription`: every utterance is
+  text and is appended to the buffer, decoded without a grammar, since a
+  grammar of commands would refuse the words the user meant to write. Exit with
+  `command mode`. `end recording` still ends the session and types the buffer,
+  wherever the mode is.
+
+Each utterance is its own `whisper-cli` call, so the mode picks the grammar per
+utterance rather than starting a second decoder.
+
+Transcription mode accepts only two-word phrases as commands. A free decoder
+transcribes a single word far more readily as text than as a command, so a take
+that says just `cancel` is text and a take that says `never mind` clears the
+buffer.
 
 ### Utterance matching
 
@@ -96,8 +117,20 @@ start, so `type desk top` still types `desk top`.
 
 ### Grammar
 
-`scripts/voice.gbnf` is a GBNF grammar of the phrasing above, passed to
-`whisper-cli` as `--grammar scripts/voice.gbnf --grammar-rule root`. It refuses
+`scripts/voice.gbnf` is a GBNF grammar of the canonical phrasings, passed to
+`whisper-cli` as `--grammar scripts/voice.gbnf --grammar-rule root` in command
+mode only. Synonyms are not in it: every alternative added to a grammar widens
+the set of prefixes the decoder may stop on, and end-of-text is never
+penalised, so a grammar of synonyms decodes worse than a grammar of one
+phrasing. Measured on the same four recorded utterances, a synonyms grammar
+turned `up` and `[MUSIC PLAYING]` into the fragment `in`, while the canonical
+grammar heard both.
+
+So a take that produces no action is decoded a second time without the grammar,
+and `voice-parse` folds the synonyms in then. That is how `stop recording` is
+heard when `end recording` is the phrasing the grammar allows. An utterance
+that matches nothing, such as `left the room`, is decoded twice for the same
+answer, which costs a fraction of a second and changes nothing. It refuses
 tokens that cannot start a command, so `desktop` cannot decode as `desk top`
 and `two` cannot decode as `to`. Delete or rename the file and decoding is
 free again, as it was before the grammar existed.
@@ -146,8 +179,10 @@ same recordings decoded unchanged (`left.`, `desktop 2.`).
 | `untype word`        | delete the buffer's last word                         |
 | `end recording`      | type the buffer with `wtype`, then end the session    |
 
-Bare `desktop` means workspace 2: that convention is a variable in
-`voice-parse` and nowhere else. `workspace 3` is not a command, and neither is
+`workspace` is the word sway itself uses, and `go to` is how the wish is
+usually phrased, so both are folded into `desktop` before matching. Bare
+`desktop` means workspace 2: that convention is a variable in `voice-parse` and
+nowhere else. `workspace 3` is not a command, and neither is
 `desktop 0` or `desktop 1000`. Sway numbers workspaces without a bound, but a
 spoken number above 999 is not a thing, so three digits is the cap. The `1` to
 `10` this used to stop at came from sway's default workspace bindings and meant
@@ -201,8 +236,9 @@ without a microphone.
 
 Every session appends to `${VOICE_LOG:-$HOME/.local/state/voice/navigate.log}`:
 the model and audio source at start, then one block per utterance with its
-offset in the stream, what `whisper-cli` heard, and either the actions it
-produced or `no command matched`. An utterance the speech gate drops is
+offset in the stream, what `whisper-cli` heard, which decoder heard it
+(`grammar` or `free`), and either the actions it produced or `no command
+matched`. An utterance the speech gate drops is
 recorded as such. This is the only record of a command that was heard but not
 understood, since a session prints nothing and the overlay shows only the
 buffer.
@@ -213,7 +249,7 @@ Both front ends keep state under `${XDG_RUNTIME_DIR:-/tmp}`.
 
 `dictate/` holds `audio.wav`, `pid` and `notify-id`.
 `voice-navigate/` holds `raw.pcm`, `silence.log`, `cuts`, `actions`,
-`utterance.wav`, `buffer`, `pid`, `notify-id` and `overlay`.
+`utterance.wav`, `buffer`, `heard`, `mode`, `pid`, `notify-id` and `overlay`.
 
 A pid file naming a live process means the front end is running. Cleanup
 removes the whole set, so a stale pid file is ignored.

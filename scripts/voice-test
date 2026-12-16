@@ -71,7 +71,51 @@ navigate|desktop 999|workspace 999
 navigate|desktop 1000|
 navigate|desktop 03|
 navigate|desktop 0|
-navigate|workspace 3|
+# --- navigate: the phrasings people use ---
+navigate|go left|focus left
+navigate|focus right|focus right
+navigate|switch to up|focus up
+navigate|go down|focus down
+navigate|shift left|move left
+navigate|send right|move right
+navigate|workspace 3|workspace 3
+navigate|go to desktop 4|workspace 4
+navigate|go to workspace 5|workspace 5
+navigate|switch to workspace 6|workspace 6
+navigate|write hello|type hello
+navigate|insert hello there|type hello there
+navigate|add hello|type hello
+navigate|note this|type this
+navigate|undo|untype-line
+navigate|undo word|untype-word
+navigate|delete line|untype-line
+navigate|delete word|untype-word
+navigate|backspace|untype-word
+navigate|scratch that|untype-line
+navigate|stop recording|end
+navigate|stop listening|end
+navigate|finish|end
+navigate|thats all|end
+navigate|cancel|discard
+navigate|never mind|discard
+navigate|abort|discard
+navigate|in transcription|transcription-on
+navigate|start dictation|transcription-on
+navigate|transcribe|transcription-on
+navigate|command mode|transcription-off
+navigate|back to commands|transcription-off
+navigate|stop transcription|transcription-off
+navigate|left the room|
+# --- transcription mode: text, except the phrases that leave the mode ---
+transcription|hello world|type hello world
+transcription|Left, the room.|type Left, the room.
+transcription|cancel|type cancel
+transcription|in transcription|type in transcription
+transcription|end recording|end
+transcription|stop recording|end
+transcription|command mode|transcription-off
+transcription|back to commands|transcription-off
+transcription|never mind|discard
 # whisper splits the keyword, and the join is anchored at the start
 navigate|desk top|workspace 2
 navigate|desk top two|workspace 2
@@ -99,7 +143,7 @@ navigate|Un type line.|untype-line
 # --- navigate: end ---
 navigate|end recording|end
 navigate|End recording.|end
-navigate|end|
+navigate|end|end
 navigate|end the recording|
 # --- navigate: ignored utterances ---
 navigate|left the room|
@@ -287,6 +331,48 @@ expect "buffer: empty edit shows a notice and no other" 1 \
     "$(grep -c 'buffer is empty' "$tmp/notices")"
 expect "buffer: buffer is empty afterwards" "" \
     "$(cat "$tmp/voice-navigate/buffer" 2>/dev/null)"
+
+# --- Transcription mode inside a session ---
+# The mode is session state, shown dim at the top of the overlay. In
+# transcription mode the take is text, so no grammar constrains the decoder and
+# the words accumulate in the buffer like a typed line.
+fixture "$tmp/mode.wav" 7.0 \
+    "between(t,0.5,1.5)+between(t,2,3)+between(t,3.5,4.5)+between(t,5,6)"
+printf 'in transcription\nhello there\ncommand mode\nleft\n' \
+    >"$tmp/transcripts"
+rm -f "$tmp/count"
+: >"$tmp/args"
+expect "mode: a dry run prints the switch and the text" "transcription-on
+type hello there
+transcription-off
+focus left" "$(session 1 "$tmp/mode.wav")"
+expect "mode: only command-mode utterances are held to the grammar" 3 \
+    "$(grep -c -- '--grammar-rule root' "$tmp/args")"
+printf 'in transcription\nhello there\ncommand mode\nend recording\n' \
+    >"$tmp/transcripts"
+rm -f "$tmp/count"
+: >"$tmp/wtype-in"
+session "" "$tmp/mode.wav" >/dev/null
+expect "mode: dictated text is committed by end recording" "hello there" \
+    "$(cat "$tmp/wtype-in")"
+expect "mode: the session leaves no state behind" "" \
+    "$(ls "$tmp/voice-navigate" 2>/dev/null)"
+
+# --- A synonym is heard on a second, free decode ---
+# The grammar allows "end recording" and refuses "stop recording", so that take
+# matches nothing and is decoded again without the grammar.
+printf '\nstop recording\n' >"$tmp/transcripts"
+rm -f "$tmp/count"
+: >"$tmp/args"
+expect "navigate: a synonym is heard after a free retry" "end" \
+    "$(session 1 "$tmp/two.wav")"
+expect "navigate: the take is decoded twice" 2 \
+    "$(head -2 "$tmp/args" | wc -l)"
+expect "navigate: the first decode is held to the grammar" 1 \
+    "$(head -2 "$tmp/args" | grep -c -- '--grammar-rule root')"
+expect "navigate: the retry drops the grammar" 1 \
+    "$(head -2 "$tmp/args" | grep -vc -- '--grammar-rule root')"
+printf 'type hello\nend recording\n' >"$tmp/transcripts"
 
 # --- Session start and stop ---
 # A pid file naming a dead process is stale, so a new session starts over it.

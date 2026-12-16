@@ -207,6 +207,7 @@ navigate() {
     utterance="$state/utterance.wav"
     buffer="$state/buffer"
     heard="$state/heard"
+    mode_file="$state/mode"
     overlay_pidfile="$state/overlay"
     model="${DICTATE_MODEL:-$HOME/.local/share/whisper.cpp/ggml-base.en.bin}"
     silence="silencedetect=noise=-30dB:d=0.5"
@@ -219,9 +220,9 @@ navigate() {
     tail_ok=
 
     # --- Overlay: a narrow foot client showing the session ---
-    # foot runs a shell loop that prints two sections: the commands heard, in
-    # grey, over the scratch buffer, in white. Only the buffer takes edits,
-    # since type and untype act on it. The loop redraws only when the files
+    # foot runs a shell loop that prints three sections: the mode, dim at the
+    # top, the commands heard, in grey, over the scratch buffer, in white. Only
+    # the buffer takes edits, since type and untype act on it. The loop redraws only when the files
     # change and erases each line as it goes, because a full clear five times a
     # second flickers. It stops once the session pid is gone, so a killed
     # session takes its window with it. sway floats it without keyboard focus.
@@ -239,10 +240,17 @@ navigate() {
         foot --app-id=voice-overlay -W 34x9 -- sh -c '
             drawn=
             while kill -0 "$1" 2>/dev/null; do
-                now=$(cat "$2" "$3" 2>/dev/null | cksum)
+                now=$(cat "$2" "$3" "$4" 2>/dev/null | cksum)
                 if [ "$now" != "$drawn" ]; then
                     drawn=$now
                     printf "\033[H"
+                    if [ -s "$4" ]; then
+                        printf "\033[2m"
+                        while IFS= read -r line; do
+                            printf "%s\033[K\n" "$line"
+                        done <"$4"
+                        printf "\033[0m"
+                    fi
                     if [ -s "$2" ]; then
                         printf "\033[90m"
                         while IFS= read -r line; do
@@ -260,7 +268,7 @@ navigate() {
                     printf "\033[J"
                 fi
                 sleep 0.2
-            done' overlay "$$" "$heard" "$buffer" &
+            done' overlay "$$" "$heard" "$buffer" "$mode_file" &
         printf '%s' $! >"$overlay_pidfile"
     }
 
@@ -271,7 +279,7 @@ navigate() {
         close_overlay
         vlog "end"
         rm -f "$pidfile" "$notify_file" "$cuts" "$actions" "$raw" "$log" \
-            "$utterance" "$buffer" "$buffer.tmp" "$heard"
+            "$utterance" "$buffer" "$buffer.tmp" "$heard" "$mode_file"
         if [ -n "$consumer" ]; then
             kill "$consumer" 2>/dev/null
             while kill -0 "$consumer" 2>/dev/null; do sleep 0.05; done
@@ -302,6 +310,7 @@ navigate() {
         "$buffer.tmp" "$heard"
     : >"$buffer"
     : >"$heard"
+    printf 'commands\n' >"$mode_file"
     if [ ! -f "$model" ]; then
         notify_once --app-name voice --urgency=critical "Voice navigation" \
             "missing model $model"
@@ -328,6 +337,12 @@ navigate() {
     run_action() {
         verb=$1
         shift
+        # A mode change is session state rather than a command, so a dry run
+        # applies it too: every later utterance depends on it.
+        case $verb in
+            transcription-on) printf 'transcription\n' >"$mode_file" ;;
+            transcription-off) printf 'commands\n' >"$mode_file" ;;
+        esac
         if [ "${VOICE_DRY_RUN:-}" = 1 ]; then
             printf '%s%s\n' "$verb" "${*:+ $*}"
             return 0
@@ -337,6 +352,14 @@ navigate() {
             move) swaymsg "move $*" ;;
             workspace) swaymsg "workspace number $*" ;;
             type) printf '%s\n' "$*" >>"$buffer" ;;
+            discard) : >"$buffer" ;;
+            transcription-on)
+                notify_once --app-name voice "Voice navigation" \
+                    "transcription mode"
+                ;;
+            transcription-off)
+                notify_once --app-name voice "Voice navigation" "command mode"
+                ;;
             untype-line)
                 [ -s "$buffer" ] || { empty_buffer; return 0; }
                 sed '$d' "$buffer" >"$buffer.tmp"
@@ -360,20 +383,48 @@ navigate() {
         esac
     }
 
-    # --- Speech to text, held to the grammar when the file is there ---
-    # The grammar stops near misses ("desk top" for "desktop", "to" for
-    # "two") at the decoder, so a refused token never reaches voice-parse.
-    # Without the file decoding is free, which is what older checkouts did.
-    stt() {
-        if [ -f "$grammar" ]; then
-            timeout 60 whisper-cli -m "$model" -nt -np \
-                --grammar "$grammar" --grammar-rule root -f "$1"
-        else
-            timeout 60 whisper-cli -m "$model" -nt -np -f "$1"
-        fi
+    # --- Speech to text ---
+    # The grammar stops near misses ("desk top" for "desktop", "to" for "two")
+    # at the decoder, so a refused token never reaches voice-parse.
+    stt_grammar() {
+        timeout 60 whisper-cli -m "$model" -nt -np \
+            --grammar "$grammar" --grammar-rule root -f "$1"
+    }
+    stt_free() {
+        timeout 60 whisper-cli -m "$model" -nt -np -f "$1"
     }
 
     # --- One utterance: cut it out, transcribe, run its actions ---
+    # attempt <wav> <grammar|free>: decode, parse, and run what it produced.
+    # Returns 1 when nothing matched, so the caller can try the other decoder.
+    attempt() {
+        if [ "$2" = grammar ]; then
+            text=$(stt_grammar "$1" 2>/dev/null </dev/null | tr '\n' ' ')
+        else
+            text=$(stt_free "$1" 2>/dev/null </dev/null | tr '\n' ' ')
+        fi
+        if [ "$policy" = transcription ]; then
+            # Nothing constrains the decoder here, so whisper may annotate a
+            # sound it never dictated. An annotation is not text.
+            text=$(printf '%s\n' "$text" | strip_annotations |
+                sed -e 's/  */ /g' -e 's/^ *//' -e 's/ *$//')
+        fi
+        vlog "cut at ${at}s heard [$text] ($2)"
+        [ -n "$(printf '%s' "$text" | tr -d ' ')" ] || return 1
+        printf '%s\n' "$text" | "$parser" "$policy" >"$actions"
+        [ -s "$actions" ] || return 1
+        while read -r action; do
+            vlog "  action [$action]"
+            # A type action shows up as white buffer text instead.
+            case $action in
+                type\ *) ;;
+                *) printf '%s -> %s\n' "$text" "$action" >>"$heard" ;;
+            esac
+            run_action $action
+        done <"$actions"
+        return 0
+    }
+
     transcribe() {
         # ffmpeg takes seconds, so convert; 32000 bytes are one second.
         # silencedetect marks where the level crossed its threshold, which is
@@ -395,28 +446,24 @@ navigate() {
             vlog "cut at ${at}s dropped by the speech gate"
             return 0
         fi
-        text=$(stt "$utterance" 2>/dev/null </dev/null | tr '\n' ' ')
-        vlog "cut at ${at}s heard [$text]"
-        printf '%s\n' "$text" | "$parser" navigate >"$actions"
-        if [ -s "$actions" ]; then
-            while read -r action; do
-                vlog "  action [$action]"
-                # A type action shows up as white buffer text instead.
-                case $action in
-                    type\ *) ;;
-                    *) printf '%s -> %s\n' "$text" "$action" >>"$heard" ;;
-                esac
-                run_action $action
-            done <"$actions"
+        case $(cat "$mode_file" 2>/dev/null) in
+            transcription) policy=transcription ;;
+            *) policy=navigate ;;
+        esac
+        if [ "$policy" = navigate ] && [ -f "$grammar" ]; then
+            # A grammar of canonical phrasings refuses every synonym, so a take
+            # it could not put to use is decoded once more without it: that is
+            # how "stop recording" is heard when "end recording" is the
+            # phrasing the grammar allows.
+            if ! attempt "$utterance" grammar; then
+                vlog "cut at ${at}s: no action, decoding again without grammar"
+                attempt "$utterance" free || vlog "  no command matched"
+            fi
         else
-            vlog "  no command matched"
+            attempt "$utterance" free
         fi
     }
 
-    # --- Poll the log: act on every utterance not seen yet ---
-    # The last cut ends at the file size, so it is complete only once the log's
-    # last event is a silence_start. A live stream waits for that; a file ends
-    # where it ends, so its last utterance has no closing silence and stands.
     seen=0
     process_new() {
         [ -s "$raw" ] || return 0

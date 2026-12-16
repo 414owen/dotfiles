@@ -1,28 +1,31 @@
 #!/bin/sh
 # Turn a speech transcript into voice actions.
 #
-#   voice-parse <dictate|navigate>   transcript on stdin, actions on stdout
+#   voice-parse <dictate|navigate|transcription>
 #
-# Writes one action per line and nothing else: focus <dir>, move <dir>,
-# workspace <n>, type <text>, untype-line, untype-word, end. An ignored
-# utterance writes no line. The caller maps actions to commands, so nothing
-# here runs a command.
+# transcript on stdin, actions on stdout. Writes one action per line and
+# nothing else: focus <dir>, move <dir>, workspace <n>, type <text>,
+# untype-line, untype-word, discard, transcription-on, transcription-off, end.
+# An ignored utterance writes no line. The caller maps actions to commands, so
+# nothing here runs a command.
 #
-# Under dictate the transcript is text, keyword or not. Under navigate the
-# transcript is normalised before matching: bracketed non-speech such as
-# [BLANK_AUDIO] and (silence) dropped, lowercased, punctuation stripped,
-# number words to digits, spaces collapsed. A command must match the whole
-# utterance and hold at most 4 words, so "left the room" is not a command.
+# Under dictate the transcript is text, keyword or not. Under transcription it
+# is text too, except for the two-word phrasings that leave the mode or end the
+# session. Under navigate the transcript is normalised before matching:
+# bracketed non-speech such as [BLANK_AUDIO] and (silence) dropped, lowercased,
+# punctuation stripped, number words to digits, spaces collapsed. A command
+# must match the whole utterance and hold at most 4 words, so "left the room"
+# is not a command.
 
 # Bare "desktop" means this workspace: the convention lives here only.
 desktop_workspace=2
 max_words=4
 
-usage="usage: voice-parse <dictate|navigate>"
+usage="usage: voice-parse <dictate|navigate|transcription>"
 
 policy=$1
 case $policy in
-    dictate | navigate) ;;
+    dictate | navigate | transcription) ;;
     *)
         printf '%s\n' "$usage" >&2
         exit 2
@@ -39,13 +42,67 @@ if [ "$policy" = dictate ]; then
     exit 0
 fi
 
-# --- Navigate: normalise ---
-words=$(printf '%s\n' "$transcript" |
-    tr '\n' ' ' |
-    sed -e 's/\[[^]]*\]//g' -e 's/([^)]*)//g' |
-    LC_ALL=C tr '[:upper:]' '[:lower:]' |
-    LC_ALL=C tr -d '[:punct:]' |
-    sed -e 's/  */ /g' -e 's/^ *//' -e 's/ *$//')
+# --- Normalise: one lowercase line of words ---
+normalise() {
+    printf '%s\n' "$1" |
+        tr '\n' ' ' |
+        sed -e 's/\[[^]]*\]//g' -e 's/([^)]*)//g' |
+        LC_ALL=C tr '[:upper:]' '[:lower:]' |
+        LC_ALL=C tr -d '[:punct:]' |
+        sed -e 's/  */ /g' -e 's/^ *//' -e 's/ *$//'
+}
+
+# --- Synonyms: fold the phrasings people use into the words the match expects ---
+# Each opens the utterance, so a prefix is enough: "go left" is "left",
+# "go to desktop 3" is "desktop 3". Order matters, since sed applies these in
+# sequence: "go to" first, or "go" would leave a stray "to".
+synonyms() {
+    sed \
+        -e 's/^go to //' -e 's/^switch to //' \
+        -e 's/^go //' -e 's/^focus //' \
+        -e 's/^shift /move /' -e 's/^send /move /' \
+        -e 's/^workspace/desktop/' \
+        -e 's/^write /type /' -e 's/^insert /type /' \
+        -e 's/^add /type /' -e 's/^note /type /' \
+        -e 's/^undo line$/untype line/' -e 's/^undo word$/untype word/' \
+        -e 's/^undo$/untype/' \
+        -e 's/^delete line$/untype line/' -e 's/^delete word$/untype word/' \
+        -e 's/^backspace$/untype word/' \
+        -e 's/^scratch that$/untype/' \
+        -e 's/^stop recording$/end recording/' \
+        -e 's/^stop listening$/end recording/' \
+        -e 's/^thats all$/end/' -e 's/^finish$/end/' \
+        -e 's/^cancel$/discard/' -e 's/^never mind$/discard/' \
+        -e 's/^abort$/discard/' \
+        -e 's/^transcribe$/transcription/' -e 's/^in transcription$/transcription/' \
+        -e 's/^start dictation$/transcription/' -e 's/^dictation on$/transcription/' \
+        -e 's/^command mode$/commands/' -e 's/^back to commands$/commands/' \
+        -e 's/^stop transcription$/commands/' -e 's/^stop dictation$/commands/'
+}
+
+if [ "$policy" = transcription ]; then
+    # Decoding is unconstrained here, so a single word is far more likely to be
+    # text than a command. Only a two-word phrasing acts, and it acts before
+    # the synonyms above can turn dictated words into a command.
+    case $(normalise "$transcript") in
+        "end recording" | "stop recording" | "stop listening")
+            printf 'end\n'
+            ;;
+        "command mode" | "back to commands" | "stop transcription")
+            printf 'transcription-off\n'
+            ;;
+        "never mind" | "discard buffer")
+            printf 'discard\n'
+            ;;
+        *)
+            printf 'type %s\n' "$transcript"
+            ;;
+    esac
+    exit 0
+fi
+
+# --- Navigate: normalise and fold the synonyms in ---
+words=$(normalise "$transcript" | synonyms)
 [ -n "$words" ] || exit 0
 
 # whisper splits some keywords across two words ("desk top"), and no keyword
@@ -84,6 +141,15 @@ case $1 in
             esac
         fi
         ;;
+    discard | transcription | commands)
+        if [ $# -eq 1 ]; then
+            case $1 in
+                discard) printf 'discard\n' ;;
+                transcription) printf 'transcription-on\n' ;;
+                commands) printf 'transcription-off\n' ;;
+            esac
+        fi
+        ;;
     desktop)
         if [ $# -eq 1 ]; then
             printf 'workspace %s\n' "$desktop_workspace"
@@ -116,9 +182,10 @@ case $1 in
         esac
         ;;
     end)
-        if [ $# -eq 2 ] && [ "$2" = recording ]; then
-            printf 'end\n'
-        fi
+        case $# in
+            1) printf 'end\n' ;;
+            2) [ "$2" = recording ] && printf 'end\n' ;;
+        esac
         ;;
 esac
 
