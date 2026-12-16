@@ -1,0 +1,147 @@
+# voice
+
+`scripts/voice` is a thin front end over local speech recognition. Everything
+runs on this machine: `pw-record` captures the default source, `whisper-cli`
+runs a whisper.cpp model on the CPU, and `wtype` types text into the focused
+window. No network at runtime, `arch.sh` downloads the model once.
+
+Two front ends:
+
+| Command          | Binding          | What it does                          |
+| ---------------- | ---------------- | ------------------------------------- |
+| `voice dictate`  | `Super+grave`    | record once, insert the transcript    |
+| `voice navigate` | `Super+Alt+grave` | keep listening, run commands          |
+
+`install` links `scripts/voice` into `~/.local/bin`, so sway can exec it by
+name. It resolves its own path to find `voice-parse` and `voice-cut` beside it.
+
+## Requirements
+
+`whisper-cpp` (provides `whisper-cli`), `wtype`, `libnotify` (`notify-send`),
+pipewire (`pw-record`), `ffmpeg`. `voice navigate` also needs `foot` for its
+overlay and sway for its actions, plus `makoctl` to dismiss its notices.
+
+`arch.sh` downloads `ggml-base.en.bin` into
+`${XDG_DATA_HOME:-$HOME/.local/share}/whisper.cpp`.
+
+## dictate
+
+Press the binding to start recording, press it again to stop. The take is
+transcribed and typed into whatever surface holds keyboard focus, so start
+dictation from the field you want the text in. The transcript is text verbatim:
+no keywords, no parsing.
+
+A notification reports the state. Starting replaces the previous notice in
+place rather than stacking a new one. The notice reads `recording, press again
+to insert`, then `transcribing`, then is dismissed once the text is in.
+
+A take is dropped with a notice rather than transcribed when
+
+- it holds no speech, by the speech gate below
+- the transcript is empty
+- the transcript is only a bracketed annotation such as `[BLANK_AUDIO]`, which
+  is whisper reporting a sound, not dictating one
+
+## navigate
+
+Press the binding to start a session, press it again to stop. A pid file in the
+state directory means a session is live, so a second press stops it instead of
+starting a second one.
+
+One continuous `pw-record` stream forks into two consumers: a headerless s16le
+16 kHz mono file, and `ffmpeg`'s `silencedetect` filter at `-30dB` for `0.5s`.
+`scripts/voice-cut` turns the silence log into byte ranges, one per utterance.
+Each completed utterance is cut out with `ffmpeg`, transcribed with
+`whisper-cli`, parsed by `scripts/voice-parse`, and its actions run.
+
+A narrow floating `foot` window (app id `voice-overlay`) shows the scratch
+buffer as it grows, refreshed every 0.2 s. sway floats it without keyboard
+focus.
+
+Recognised text accumulates in a buffer for the whole session. It is typed into
+the focused window only on `end recording`, so the target window can change
+while the session runs.
+
+### Utterance matching
+
+Before matching, the transcript is normalised: bracketed non-speech such as
+`[BLANK_AUDIO]` and `(silence)` dropped, lowercased, punctuation stripped,
+number words `one` to `ten` turned into digits, runs of spaces collapsed.
+
+A command must match the whole utterance and hold at most four words, so `left
+the room` is not a command and `move it down` is ignored. Anything unmatched
+writes no action and is silently ignored.
+
+### Commands
+
+| Utterance            | Effect                                                |
+| -------------------- | ----------------------------------------------------- |
+| `left`               | `swaymsg focus left`                                  |
+| `right`              | `swaymsg focus right`                                 |
+| `up`                 | `swaymsg focus up`                                    |
+| `down`               | `swaymsg focus down`                                  |
+| `move left`          | `swaymsg move left`                                   |
+| `move right`         | `swaymsg move right`                                  |
+| `move up`            | `swaymsg move up`                                     |
+| `move down`          | `swaymsg move down`                                   |
+| `desktop`            | `swaymsg workspace number 2`                          |
+| `desktop 1` to `desktop 10` | `swaymsg workspace number <n>`                |
+| `type <words>`       | append the remaining words to the buffer              |
+| `untype`             | delete the buffer's last line                         |
+| `untype line`        | delete the buffer's last line                         |
+| `untype word`        | delete the buffer's last word                         |
+| `end recording`      | type the buffer with `wtype`, then end the session    |
+
+Bare `desktop` means workspace 2: that convention is a variable in
+`voice-parse` and nowhere else. `workspace 3` is not a command, and neither is
+`desktop 0` or `desktop 11`.
+
+`type` takes at most four words including the keyword itself, so it adds at
+most three words. Longer phrases are ignored whole rather than partly typed.
+Deleting from
+an empty buffer is a no-op with a `buffer is empty` notice rather than an
+error. `end recording` on an empty buffer ends the session with the same
+notice.
+
+## Speech gate
+
+`whisper-cli` has no silence detector and invents text out of quiet audio
+(` you`, `(machinery whirring)`), so every take is measured before the model is
+spent on it. A take passes when it holds at least 0.25 s of samples and its
+peak loudness is above `VOICE_MIN_DB`. The gate uses peak and not mean, so one
+word inside a long take still passes.
+
+`voice navigate` applies the same gate to each utterance before its
+`whisper-cli` call, so a cut of pure noise never reaches the parser.
+
+## Environment
+
+| Variable          | Default                                     | Effect                                   |
+| ----------------- | ------------------------------------------- | ---------------------------------------- |
+| `DICTATE_MODEL`   | `~/.local/share/whisper.cpp/ggml-base.en.bin` | model file. `ggml-small.en.bin` gets names and jargon right at about 3x the CPU time |
+| `VOICE_MIN_DB`    | `-40`                                       | speech gate peak threshold in dB         |
+| `VOICE_NOTICE_MS` | `2000`                                      | expiry of a one-shot notice              |
+| `VOICE_AUDIO_FILE`| unset                                       | read this WAV instead of the microphone  |
+| `VOICE_DRY_RUN`   | unset                                       | with `1`, print each action instead of running it |
+
+The last two are for tests and for replaying a recording.
+
+## State
+
+Both front ends keep state under `${XDG_RUNTIME_DIR:-/tmp}`.
+
+`dictate/` holds `audio.wav`, `pid` and `notify-id`.
+`voice-navigate/` holds `raw.pcm`, `silence.log`, `cuts`, `actions`,
+`utterance.wav`, `buffer`, `pid`, `notify-id` and `overlay`.
+
+A pid file naming a live process means the front end is running. Cleanup
+removes the whole set, so a stale pid file is ignored.
+
+## Files
+
+- `scripts/voice` - the two front ends, the speech gate, notices, the overlay
+- `scripts/voice-parse` - transcript to actions, one action per line
+- `scripts/voice-cut` - silence log to utterance byte ranges
+- `scripts/voice-test` - table test, and the authoritative list of accepted
+  and rejected utterances. Needs no microphone, display or network:
+  `timeout 60 scripts/voice-test`
