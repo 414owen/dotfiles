@@ -5,8 +5,10 @@ in `docs/voice.md`.
 
 `scripts/voice` is a thin front end over local speech recognition. Everything
 runs on this machine: `pw-record` captures the default source, `whisper-cli`
-runs a whisper.cpp model on the CPU, and `wtype` types text into the focused
-window. No network at runtime, `arch.sh` downloads the model once.
+runs a whisper.cpp model on the GPU through the Vulkan backend when the package
+ships one (Arch's `whisper-cpp` loads `/usr/lib/ggml/libggml-vulkan.so`) and on
+the CPU otherwise, and `wtype` types text into the focused window. No network at
+runtime, `arch.sh` downloads the model once.
 
 Two front ends:
 
@@ -59,7 +61,7 @@ state directory means a session is live, so a second press stops it instead of
 starting a second one.
 
 One continuous `pw-record` stream forks into two consumers: a headerless s16le
-16 kHz mono file, and `ffmpeg`'s `silencedetect` filter for `0.5s`, preceded by
+16 kHz mono file, and `ffmpeg`'s `silencedetect` filter for `0.3s`, preceded by
 `afftdn` for the reason below.
 `scripts/voice-cut` turns the silence log into byte ranges, one per utterance.
 Each completed utterance is cut out with `ffmpeg`, transcribed with
@@ -77,8 +79,18 @@ speech instead of a few dB over the noise. `VOICE_SILENCE_DB` moves it.
 The cut is widened 0.25 s into the silence on each side. `silencedetect` marks
 the moment the level crosses its threshold, and a soft onset crosses it late, so
 a tight cut started after the "des" of "desktop" and whisper heard only "top".
-A gap lasts at least the 0.5 s the detector requires, so 0.25 s on each side
+A gap lasts at least the 0.3 s the detector requires, so 0.25 s on each side
 cannot reach the neighbouring utterance.
+
+That dwell, plus the poll that notices a closed cut, is the latency the session
+itself adds. Measured with a paced take and `whisper-cli` replaced by a shim,
+the action runs 0.59 s after the last speech sample with a `0.3s` dwell and a
+`0.05 s` poll. A `0.5s` dwell measured 0.65 s, and the old `0.2s` poll added up
+to 0.15 s on top of that. `whisper-cli` adds about 0.19 s: 0.11 s to load the
+model, 0.035 s to encode the 30 s window on the RX 6600, 0.003 s to decode a
+short command. The same encode without the GPU (`-ng`) is 0.59 s, which is why
+`-ng` must stay off. The dwell only has to outlast the gap between two words,
+and `VOICE_SILENCE_S` moves it.
 
 A narrow floating `foot` window (app id `voice-overlay`) shows the session at
 the bottom right of the focused output, on a 16 pixel margin. It sticks to
@@ -235,9 +247,10 @@ word inside a long take still passes.
 
 | Variable          | Default                                     | Effect                                   |
 | ----------------- | ------------------------------------------- | ---------------------------------------- |
-| `DICTATE_MODEL`   | `~/.local/share/whisper.cpp/ggml-base.en.bin` | model file. `ggml-small.en.bin` gets names and jargon right at about 3x the CPU time |
+| `DICTATE_MODEL`   | `~/.local/share/whisper.cpp/ggml-base.en.bin` | model file. `ggml-small.en.bin` gets names and jargon right at about 3x the decode time |
 | `VOICE_MIN_DB`    | `-40`                                       | speech gate peak threshold in dB         |
 | `VOICE_SILENCE_DB` | `-40` | detector threshold in dB, measured after denoising |
+| `VOICE_SILENCE_S` | `0.3` | seconds of quiet that end an utterance |
 | `VOICE_NOTICE_MS` | `2000`                                      | expiry of a one-shot notice              |
 | `VOICE_AUDIO_FILE`| unset                                       | read this WAV instead of the microphone  |
 | `VOICE_DRY_RUN`   | unset                                       | with `1`, print each action instead of running it |
@@ -248,7 +261,7 @@ The last two are for tests and for replaying a recording.
 ## Troubleshooting
 
 Nothing happens when the microphone stream never falls silent: with no gap
-below the threshold for `0.5s`, no utterance is ever cut and nothing reaches
+below the threshold for `0.3s`, no utterance is ever cut and nothing reaches
 the parser. Check that the default source is the one you speak into
 (`wpctl status`, `wpctl set-default <id>`), and watch the scratch buffer in the
 overlay for text as you speak.

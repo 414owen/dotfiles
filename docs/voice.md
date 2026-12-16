@@ -101,7 +101,7 @@ whisper.cpp with a model in `~/.local/share/whisper.cpp`, `wtype`, pipewire,
 
 The default model is `ggml-base.en.bin`, which is quick and gets everyday
 words right. Names and jargon come out better from `ggml-small.en.bin`, about
-three times the CPU time: install it and point `DICTATE_MODEL` at its path.
+three times the decode time: install it and point `DICTATE_MODEL` at its path.
 
 ## For maintainers
 

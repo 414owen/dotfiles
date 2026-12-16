@@ -182,7 +182,8 @@ tmp="${XDG_RUNTIME_DIR:-/tmp}/voice-test.$$"
 shims="$tmp/shims"
 # The same filter voice builds for its detector, with the default threshold.
 silence_db=${VOICE_SILENCE_DB:--40}
-silence="afftdn=nf=-30,silencedetect=noise=${silence_db}dB:d=0.5"
+silence_s=${VOICE_SILENCE_S:-0.3}
+silence="afftdn=nf=-30,silencedetect=noise=${silence_db}dB:d=${silence_s}"
 
 rm -rf "$tmp"
 mkdir -p "$shims" || exit 1

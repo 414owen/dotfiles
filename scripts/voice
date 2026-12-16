@@ -92,7 +92,8 @@ vlog() {
 # stop and insert the text.
 #
 # Everything runs locally: pw-record captures the default source, whisper.cpp
-# runs the model on the CPU, wtype types. No network at runtime; arch.sh only
+# runs the model on the GPU (ggml-vulkan, when the package ships that backend)
+# and on the CPU otherwise, wtype types. No network at runtime; arch.sh only
 # downloads the model once.
 #
 # The text goes to whatever surface has keyboard focus, so start dictation from
@@ -216,7 +217,14 @@ navigate() {
     # only sometimes. afftdn tracks the noise and subtracts it, which buys
     # about 10 dB, so the threshold can sit well below speech instead of a few
     # dB above the noise. VOICE_SILENCE_DB moves it.
-    silence="afftdn=nf=-30,silencedetect=noise=${VOICE_SILENCE_DB:--40}dB:d=0.5"
+    #
+    # The dwell after the last word is the largest single latency in a command:
+    # silencedetect holds silence_start until the quiet has lasted d seconds,
+    # and that line is what closes the utterance. The poll below adds up to its
+    # own sleep on top. d=0.3 outlasts the gap between two words and is shorter
+    # than the pause that ends a command, so a command runs about 0.2 s sooner
+    # than it did at the old d=0.5 and 0.2 s poll. VOICE_SILENCE_S moves it.
+    silence="afftdn=nf=-30,silencedetect=noise=${VOICE_SILENCE_DB:--40}dB:d=${VOICE_SILENCE_S:-0.3}"
     audio_file=${VOICE_AUDIO_FILE:-}
     parser="$scripts_dir/voice-parse"
     cutter="$scripts_dir/voice-cut"
@@ -468,8 +476,12 @@ navigate() {
         # ffmpeg takes seconds, so convert; 32000 bytes are one second.
         # silencedetect marks where the level crossed its threshold, which is
         # after a soft onset: "desktop" arrived as "top" until the cut was
-        # widened into the silence on either side. A gap is at least the 0.5s
+        # widened into the silence on either side. A gap is at least the 0.3s
         # the detector wants, so 0.25s each way never reaches its neighbour.
+        #
+        # Seeking with -ss before -i skips the head of the raw file instead of
+        # decoding and throwing it away, so an utterance late in a long session
+        # costs what an early one does.
         at=$(awk -v s="$1" 'BEGIN { printf "%.2f", s / 32000 }')
         set -- $(awk -v s="$1" -v e="$2" -v pad=0.25 \
             'BEGIN {
@@ -478,8 +490,8 @@ navigate() {
                 printf "%.6f %.6f", start, e / 32000 + pad - start
             }')
         timeout 10 ffmpeg -y -nostats -loglevel error \
-            -f s16le -ar 16000 -ac 1 -i "$raw" \
-            -ss "$1" -t "$2" -f wav "$utterance" </dev/null || return 0
+            -f s16le -ar 16000 -ac 1 \
+            -ss "$1" -t "$2" -i "$raw" -f wav "$utterance" </dev/null || return 0
         # A cut of pure noise would otherwise become invented words.
         if ! has_speech "$utterance"; then
             vlog "cut at ${at}s dropped by the speech gate"
@@ -557,10 +569,12 @@ navigate() {
     fi
 
     # --- Run: poll while the stream lives, then a last pass ---
+    # The poll is what notices a closed cut, so it is its own latency: 0.05 s
+    # costs a scan of the silence log every tick and nothing measurable.
     if [ -n "$consumer" ]; then
         while kill -0 "$consumer" 2>/dev/null; do
             process_new
-            sleep 0.2
+            sleep 0.05
         done
     fi
     process_new

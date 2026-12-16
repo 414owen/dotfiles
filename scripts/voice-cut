@@ -5,7 +5,7 @@
 #
 # The raw file is headerless s16le, 16 kHz, mono: 32000 bytes are one second,
 # so a byte offset divided by 32000 is a timestamp. The silence log is what
-# `ffmpeg -af silencedetect=noise=-30dB:d=0.5 -f null -` writes on stderr.
+# `ffmpeg -af silencedetect=noise=-30dB:d=0.3 -f null -` writes on stderr.
 #
 # Speech runs from a silence_end to the next silence_start, so a leading or
 # trailing silence bounds the first and last utterance, and speech that runs
