@@ -227,7 +227,24 @@ expect "cut: silence only" 0 "$(count_lines "$actual")"
 # --- The navigate session, with shims for what talks to the desktop ---
 cat >"$shims/swaymsg" <<'SHIM'
 #!/bin/sh
-printf 'swaymsg %s\n' "$*" >>"$SHIM_CALLS"
+# Answer the two queries that place the overlay, record what it is told to do
+# separately, and record commands otherwise.
+case $* in
+    "-t get_outputs -r")
+        printf '[{"name":"HDMI-A-1","focused":true,'
+        printf '"rect":{"x":0,"y":0,"width":1920,"height":1080}}]\n'
+        ;;
+    "-t get_tree")
+        printf '{"nodes":[{"app_id":"voice-overlay",'
+        printf '"rect":{"x":0,"y":0,"width":340,"height":207}}]}\n'
+        ;;
+    *"move position"*)
+        printf '%s\n' "$*" >>"$SHIM_MOVES"
+        ;;
+    *)
+        printf 'swaymsg %s\n' "$*" >>"$SHIM_CALLS"
+        ;;
+esac
 SHIM
 cat >"$shims/wtype" <<'SHIM'
 #!/bin/sh
@@ -274,6 +291,7 @@ chmod +x "$shims"/*
 export PATH="$shims:$PATH" SHIM_CALLS="$tmp/calls" SHIM_COUNT="$tmp/count" \
     SHIM_TRANSCRIPTS="$tmp/transcripts" SHIM_WTYPE="$tmp/wtype-in" \
     SHIM_NOTICES="$tmp/notices" SHIM_FOOT="$tmp/foot-calls" \
+    SHIM_MOVES="$tmp/moves" \
     SHIM_ARGS="$tmp/args"
 : >"$tmp/transcripts"
 : >"$tmp/calls"
@@ -281,6 +299,7 @@ export PATH="$shims:$PATH" SHIM_CALLS="$tmp/calls" SHIM_COUNT="$tmp/count" \
 : >"$tmp/notices"
 : >"$tmp/foot-calls"
 : >"$tmp/args"
+: >"$tmp/moves"
 : >"$tmp/model"
 
 # session <dry-run> <wav>: one file-backed session, dry run when 1
@@ -413,10 +432,15 @@ overlay_gone() {
 rm -f "$tmp/count"
 : >"$tmp/foot-calls"
 : >"$tmp/args"
+: >"$tmp/moves"
 printf 'type hello\nend recording\n' >"$tmp/transcripts"
 session "" "$tmp/two.wav" >/dev/null
 expect "overlay: the session opens a foot overlay" 1 \
     "$(grep -c -- '--app-id=voice-overlay' "$tmp/foot-calls")"
+# Bottom right of the focused output: 1920x1080 less the 340x207 window less a
+# 16 pixel margin.
+expect "overlay: placed at the bottom right" \
+    "[app_id=voice-overlay] move position 1564 857" "$(cat "$tmp/moves")"
 expect "overlay: end recording closes it" gone \
     "$(overlay_gone && echo gone || echo alive)"
 expect "overlay: end recording leaves no state behind" "" \

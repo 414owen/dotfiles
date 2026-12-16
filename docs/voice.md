@@ -19,7 +19,8 @@ name. It resolves its own path to find `voice-parse` and `voice-cut` beside it.
 
 `whisper-cpp` (provides `whisper-cli`), `wtype`, `libnotify` (`notify-send`),
 pipewire (`pw-record`), `ffmpeg`. `voice navigate` also needs `foot` for its
-overlay and sway for its actions, plus `makoctl` to dismiss its notices.
+overlay, sway (`swaymsg`) for its actions and to place the overlay, `jq` to read
+what sway reports, and `makoctl` to dismiss its notices.
 
 `arch.sh` downloads `ggml-base.en.bin` into
 `${XDG_DATA_HOME:-$HOME/.local/share}/whisper.cpp`.
@@ -66,9 +67,17 @@ a tight cut started after the "des" of "desktop" and whisper heard only "top".
 A gap lasts at least the 0.5 s the detector requires, so 0.25 s on each side
 cannot reach the neighbouring utterance.
 
-A narrow floating `foot` window (app id `voice-overlay`) shows the session: the
-current mode dim at the top, the commands recognised so far in grey below it,
-and the scratch buffer in white at the bottom. It redraws only when those files
+A narrow floating `foot` window (app id `voice-overlay`) shows the session at
+the bottom right of the focused output, on a 16 pixel margin. It sticks to
+every workspace, so it is on screen whatever workspace is focused, and sway's
+`no_focus` keeps keyboard focus on the application, so the window you are
+navigating is the window `wtype` types into. A window rule cannot measure the
+window and a `ppt` position counts from the output's top left corner, so
+`voice` asks sway for the focused output's rectangle and the overlay's own size
+once the window maps, then moves it to the difference less the margin.
+
+The window shows the current mode dim at the top, the commands recognised so
+far in grey below it, and the scratch buffer in white at the bottom. It redraws only when those files
 change, and erases each line as it writes it, because a full clear every 0.2 s
 flickers. Only the buffer takes edits, since `type` and `untype` act on it, so a
 `type` utterance appears as white text and every other command as a grey
