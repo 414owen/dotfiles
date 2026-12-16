@@ -54,10 +54,13 @@ One continuous `pw-record` stream forks into two consumers: a headerless s16le
 Each completed utterance is cut out with `ffmpeg`, transcribed with
 `whisper-cli`, parsed by `scripts/voice-parse`, and its actions run.
 
-A narrow floating `foot` window (app id `voice-overlay`) shows the scratch
-buffer as it grows, refreshed every 0.2 s. sway floats it without keyboard
-focus. Only `type` utterances fill the buffer, so a session of focus, move and
-workspace commands leaves the overlay empty while still changing the screen.
+A narrow floating `foot` window (app id `voice-overlay`) shows the session,
+refreshed every 0.2 s: the commands recognised so far in grey above, the
+scratch buffer in white below. Only the buffer takes edits, since `type` and
+`untype` act on it, so a `type` utterance appears as white text and every other
+command as a grey `<transcript> -> <action>` line. A session of focus, move and
+workspace commands therefore leaves the white section empty while still
+changing the screen. `sway` floats the window without keyboard focus.
 
 Recognised text accumulates in a buffer for the whole session. It is typed into
 the focused window only on `end recording`, so the target window can change
