@@ -97,7 +97,7 @@ press ends it.
 ## Requirements
 
 whisper.cpp with a model in `~/.local/share/whisper.cpp`, `wtype`, pipewire,
-`ffmpeg`, `foot`, sway, `jq` and libnotify. `arch.sh` downloads the model.
+`ffmpeg`, `foot`, sway, `jq` and libnotify. `install` downloads the model.
 
 The default model is `ggml-base.en.bin`, which is quick and gets everyday
 words right. Names and jargon come out better from `ggml-small.en.bin`, about

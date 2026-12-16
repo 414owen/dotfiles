@@ -4,8 +4,10 @@ dbus
 dejavu-fonts-ttf
 elogind
 font-awesome6
+ffmpeg
 gcc
 iwd
+jq
 make
 mesa-dri
 mesa-vulkan-radeon
@@ -20,3 +22,4 @@ vulkan-loader
 xdg-desktop-portal
 bzip2
 wget
+whisper.cpp

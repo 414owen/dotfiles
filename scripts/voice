@@ -93,8 +93,8 @@ vlog() {
 #
 # Everything runs locally: pw-record captures the default source, whisper.cpp
 # runs the model on the GPU (ggml-vulkan, when the package ships that backend)
-# and on the CPU otherwise, wtype types. No network at runtime; arch.sh only
-# downloads the model once.
+# and on the CPU otherwise, wtype types. No network at runtime; the `install`
+# script downloads the model once.
 #
 # The text goes to whatever surface has keyboard focus, so start dictation from
 # the field you want the text in.

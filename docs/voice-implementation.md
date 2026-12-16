@@ -8,7 +8,7 @@ runs on this machine: `pw-record` captures the default source, `whisper-cli`
 runs a whisper.cpp model on the GPU through the Vulkan backend when the package
 ships one (Arch's `whisper-cpp` loads `/usr/lib/ggml/libggml-vulkan.so`) and on
 the CPU otherwise, and `wtype` types text into the focused window. No network at
-runtime, `arch.sh` downloads the model once.
+runtime, `install` downloads the model once.
 
 Two front ends:
 
@@ -27,7 +27,7 @@ pipewire (`pw-record`), `ffmpeg`. `voice navigate` also needs `foot` for its
 overlay, sway (`swaymsg`) for its actions and to place the overlay, `jq` to read
 what sway reports, and `makoctl` to dismiss its notices.
 
-`arch.sh` downloads `ggml-base.en.bin` into
+`install` downloads `ggml-base.en.bin` into
 `${XDG_DATA_HOME:-$HOME/.local/share}/whisper.cpp`.
 
 ## dictate

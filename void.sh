@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 
-sudo xbps-install -f $(grep -h -v -e '^sway-contrib$' -e '^waybar$' packages packages-void) || true
+sudo xbps-install -f $(grep -h -v -e '^sway-contrib$' -e '^waybar$' -e '^ttf-nerd-fonts-symbols$' -e '^whisper-cpp$' packages packages-void) || true
 
 enable() {
   if [ ! -e /var/service/$1 ]; then

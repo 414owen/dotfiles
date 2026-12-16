@@ -107,6 +107,16 @@ link gtkrc-2.0 ~/.gtkrc-2.0
 link gtk-4.0/settings.ini ~/.config/gtk-4.0/settings.ini
 link environment.d/gtk.conf ~/.config/environment.d/gtk.conf
 
+# whisper.cpp model for scripts/voice; packages only install the binary
+modeldir="${XDG_DATA_HOME:-$HOME/.local/share}/whisper.cpp"
+if [ ! -f "$modeldir/ggml-base.en.bin" ]; then
+  echo "Downloading whisper.cpp model"
+  mkdir -p "$modeldir"
+  curl -fL -o "$modeldir/ggml-base.en.bin.part" \
+    https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin &&
+    mv "$modeldir/ggml-base.en.bin.part" "$modeldir/ggml-base.en.bin"
+fi
+
 if [ -d /usr/share/themes ]; then
   if [ ! -d /usr/share/themes/Dracula ]; then
     echo "Downloading Dracula gtk theme"
