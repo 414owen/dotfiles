@@ -1,14 +1,14 @@
 #!/bin/sh
 # Voice front end.
 #
-#   voice dictate   toggle dictation
+#   voice dictate [--mute-output]   toggle dictation, optionally muting outputs
 #   voice navigate  continuous commands, press the binding again to stop
 #
 # Needs: whisper-cpp, wtype, libnotify, pipewire, ffmpeg and foot (navigate).
 # Model defaults to ~/.local/share/whisper.cpp/ggml-base.en.bin; set
 # DICTATE_MODEL to ggml-small.en.bin for better names and jargon, ~3x slower.
 
-usage="usage: voice <dictate|navigate>"
+usage="usage: voice <dictate [--mute-output]|navigate>"
 
 # voice is symlinked into ~/.local/bin, so resolve it to reach its helpers.
 self=$(readlink -f "$0" 2>/dev/null) || self=$0
@@ -91,6 +91,10 @@ vlog() {
 # focused window with wtype. Press the binding once to record, press it again to
 # stop and insert the text.
 #
+# --mute-output mutes every output sink that is currently unmuted while the take
+# runs, so playback does not leak into the microphone, and restores those sinks
+# when recording stops. Sinks that were already muted stay muted.
+#
 # Everything runs locally: pw-record captures the default source, whisper.cpp
 # runs the model on the GPU (ggml-vulkan, when the package ships that backend)
 # and on the CPU otherwise, wtype types. No network at runtime; the `install`
@@ -99,11 +103,34 @@ vlog() {
 # The text goes to whatever surface has keyboard focus, so start dictation from
 # the field you want the text in.
 dictate() {
+    mute_output=${1:-}
     dir="${XDG_RUNTIME_DIR:-/tmp}/dictate"
     audio="$dir/audio.wav"
     pidfile="$dir/pid"
     notify_file="$dir/notify-id"
+    muted_sinks="$dir/muted-sinks"
     model="${DICTATE_MODEL:-$HOME/.local/share/whisper.cpp/ggml-base.en.bin}"
+
+    mute_outputs() {
+        : >"$muted_sinks"
+        pactl list short sinks 2>/dev/null | cut -f2 | while IFS= read -r sink; do
+            [ -n "$sink" ] || continue
+            case $(pactl get-sink-mute "$sink" 2>/dev/null) in
+                *": no")
+                    printf '%s\n' "$sink" >>"$muted_sinks"
+                    pactl set-sink-mute "$sink" 1
+                    ;;
+            esac
+        done
+    }
+
+    unmute_outputs() {
+        [ -f "$muted_sinks" ] || return 0
+        while IFS= read -r sink; do
+            [ -n "$sink" ] && pactl set-sink-mute "$sink" 0
+        done <"$muted_sinks"
+        rm -f "$muted_sinks"
+    }
 
     mkdir -p "$dir" || exit 1
 
@@ -128,6 +155,7 @@ dictate() {
         # pw-record rewrites the WAV header once it gets SIGTERM, so wait for exit
         kill "$recpid" 2>/dev/null
         while kill -0 "$recpid" 2>/dev/null; do sleep 0.05; done
+        unmute_outputs
 
         if [ ! -f "$model" ]; then
             notify "missing model $model" --urgency=critical
@@ -175,10 +203,17 @@ dictate() {
         printf '%s' "$id" >"$notify_file"
     fi
 
+    if [ "$mute_output" = --mute-output ]; then
+        mute_outputs
+    else
+        rm -f "$muted_sinks"
+    fi
+
     pw-record --rate 16000 --channels 1 --format s16 "$audio" &
     echo $! >"$pidfile"
     sleep 0.2
     if ! kill -0 "$(cat "$pidfile")" 2>/dev/null; then
+        unmute_outputs
         rm -f "$pidfile" "$notify_file"
         notify "recording failed, check the default microphone" --urgency=critical
         exit 1
@@ -584,7 +619,15 @@ navigate() {
 
 # --- Dispatch ---
 case $1 in
-    dictate) dictate ;;
+    dictate)
+        case ${2:-} in
+            '' | --mute-output) dictate "${2:-}" ;;
+            *)
+                printf '%s\n' "$usage" >&2
+                exit 2
+                ;;
+        esac
+        ;;
     navigate) navigate ;;
     *)
         printf '%s\n' "$usage" >&2

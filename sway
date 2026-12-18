@@ -64,8 +64,10 @@ set $menu wofi --show drun
     bindsym XF86AudioNext exec playerctl next
     bindsym XF86AudioPrev exec playerctl previous
 
-    # Voice dictation: toggle recording, whisper.cpp types the result
+    # Voice dictation: toggle recording, whisper.cpp types the result. With
+    # Shift, output sinks are muted for the take and restored when it stops.
     bindsym $mod+grave exec voice dictate
+    bindsym $mod+Shift+grave exec voice dictate --mute-output
 
     # Voice navigation: one session, cut on silence, press again to stop
     bindsym $mod+alt+grave exec voice navigate
